@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import shutil
 import struct
 import sys
@@ -328,4 +329,36 @@ def test_a_package_that_cannot_be_used_says_why(tmp_path: Path, files: dict[str,
 def test_a_file_that_fails_is_described_by_its_line(tmp_path: Path, text: str, message: str) -> None:
     with pytest.raises((ImportError, SyntaxError)) as raised:
         Plugin(package(tmp_path, mine=text), shared=True)
-    assert plugin.describe(raised.value).endswith(message)
+    assert message in plugin.describe(raised.value)
+
+
+def test_the_engine_gets_the_plugin_or_the_reason(tmp_path: Path, interpreter: Lines) -> None:
+    found, reason = plugin.load(package(tmp_path / "good", mine=algorithm()), True)
+    assert found is not None
+    assert reason == ""
+    assert json.loads(found.manifest())["name"] == "good"
+
+    for name, text, message in [
+        ("exits", "raise SystemExit(3)", "SystemExit: 3 (mine.py, line 1)"),
+        ("interrupted", "raise KeyboardInterrupt", "KeyboardInterrupt (mine.py, line 1)"),
+        ("empty", "x = 1", "defines no algorithm"),
+    ]:
+        found, reason = plugin.load(package(tmp_path / name, mine=text), True)
+        assert found is None
+        assert message in reason
+
+
+def test_a_missing_package_is_named_with_what_there_is(tmp_path: Path) -> None:
+    _, reason = plugin.load(package(tmp_path, mine="import nobody_has_this"), False)
+    assert "No module named 'nobody_has_this' (mine.py, line 1). A plugin can import the standard library" in reason
+
+
+def test_starting_prepares_the_interpreter(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The process is the engine's: nothing may start it a second time, and the machine's processors are shared out."""
+    monkeypatch.setattr(sys, "executable", "engine")
+    monkeypatch.setenv("OMP_NUM_THREADS", "4")
+    monkeypatch.delenv("OPENBLAS_NUM_THREADS", raising=False)
+    plugin.start()
+    assert sys.executable == ""
+    assert os.environ["OPENBLAS_NUM_THREADS"] == "1"
+    assert os.environ["OMP_NUM_THREADS"] == "4", "a choice that was made stays"

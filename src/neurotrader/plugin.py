@@ -15,6 +15,7 @@ import io
 import itertools
 import json
 import logging
+import os
 import re
 import sys
 import threading
@@ -124,6 +125,11 @@ LOG = _Log()
 def start(sink: Sink | None = None) -> None:
     """Prepares the interpreter. Called once in a process, before the first package is loaded."""
     server.IN_ENGINE = True
+    # A library that starts a program of its own asks here which one is Python. The engine is not.
+    sys.executable = ""
+    # Many runs compute at once, one on each processor, and NumPy would otherwise start as many threads in each of them.
+    for variable in ("OPENBLAS_NUM_THREADS", "OMP_NUM_THREADS", "MKL_NUM_THREADS"):
+        os.environ.setdefault(variable, "1")
     sys.stdout = _Lines(3, "print")
     sys.stderr = _Lines(2, "stderr")
     root = logging.getLogger()
@@ -217,6 +223,16 @@ class Plugin:
 
     def free(self, handle: int) -> int:
         return INVALID_HANDLE if self._instances.pop(handle, None) is None else OK
+
+
+def load(directory: str, shared: bool) -> tuple[Plugin | None, str]:
+    """The plugin at ``directory``, or why there is none. Nothing is ever raised."""
+    try:
+        return Plugin(directory, shared=shared), ""
+    except BaseException as error:  # the author's files run here, and sys.exit() is as good as any other failure
+        if not isinstance(error, PackageError):
+            LOG.write(1, Path(directory).name, "".join(traceback.format_exception(error)).rstrip())
+        return None, describe(error)
 
 
 class _Instance:
@@ -325,9 +341,12 @@ def describe(error: BaseException) -> str:
     frames = [
         frame for frame in traceback.extract_tb(error.__traceback__) if not frame.filename.startswith((ours, "<"))
     ]
-    if not frames:
-        return what
-    return f"{what} ({Path(frames[-1].filename).name}, line {frames[-1].lineno})"
+    if frames:
+        what = f"{what} ({Path(frames[-1].filename).name}, line {frames[-1].lineno})"
+    if isinstance(error, ModuleNotFoundError):
+        # The usual case is a package that is installed in the author's own Python.
+        what += ". A plugin can import the standard library, NumPy, and the files that come with it"
+    return what
 
 
 # What lies beside an algorithm in a project and is not one.
