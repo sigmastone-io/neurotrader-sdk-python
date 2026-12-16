@@ -169,6 +169,40 @@ folder if there is one, and offers every algorithm that has an `id`. The plugin 
 - Import your own files at the top of a file and not inside a function. A plugin that runs inside the engine shares its
   interpreter with other plugins, and can no longer find them later.
 
+Two commands work on the plugin without Neurotrader. Run them in its folder:
+
+```
+python -m neurotrader build
+python -m neurotrader test
+```
+
+`build` imports the files as Neurotrader does, names the algorithms it found, and writes the archive `dist/<name>.zip`,
+which you can upload. `test` runs the project's tests: classes of `unittest.TestCase` in files called `test_*.py`, at the
+top of the folder or in `tests`.
+
+## Testing an algorithm
+
+`neurotrader.testing` makes the steps of a run from what your test says, and gives you the orders:
+
+```python
+import unittest
+
+from crossover import Crossover
+from neurotrader.testing import Run, ticker
+
+BTCEUR = ticker("BTC", "EUR")
+
+
+class CrossoverTest(unittest.TestCase):
+    def test_it_buys_when_the_averages_cross(self):
+        run = Run(Crossover(), BTCEUR)
+        money = {BTCEUR.quote: 1000.0}
+        self.assertEqual(run.step(100.0, indicators={"fast": 1.0, "slow": 2.0}, holdings=money), [])
+        self.assertEqual(len(run.step(100.0, indicators={"fast": 3.0, "slow": 2.0}, holdings=money)), 1)
+```
+
+Nothing is executed. The account and the indicators are what the test says they are, at every step.
+
 ## Who can reach your program
 
 Nothing checks who calls your program. It therefore listens only on your own computer, and refuses requests that come
