@@ -1,0 +1,168 @@
+# neurotrader
+
+Write trading algorithms for Neurotrader in Python.
+
+You write a class. Neurotrader gives it candles, the state of its account and the values of its indicators, and it
+answers with orders. Neurotrader does everything else: it simulates or places the orders, counts the fees, computes the
+indicators and records the run. The same class works in a simulation and in a live run.
+
+```
+pip install neurotrader
+```
+
+The package needs Python 3.11 or later and nothing else.
+
+## A first algorithm
+
+```python
+import neurotrader as nt
+
+
+class Crossover(nt.Algorithm):
+    """Buys when the fast average rises above the slow one, and sells when it falls below."""
+
+    def __init__(self, fast: int = 9, slow: int = 21) -> None:
+        self.fast, self.slow = fast, slow
+        self.above = None
+
+    def indicators(self):
+        return [nt.sma("fast", self.fast), nt.sma("slow", self.slow)]
+
+    def setup(self, tickers):
+        self.ticker = tickers[0]
+
+    def step(self, step):
+        candle = step.candle(self.ticker)
+        fast, slow = step.indicator("fast"), step.indicator("slow")
+        if candle is None or fast is None or slow is None:
+            return []
+
+        before, self.above = self.above, fast > slow
+        if before is None or before == self.above:
+            return []
+        if self.above:
+            return [nt.buy(self.ticker, step.holding(self.ticker.quote).free * 0.99 / candle.close)]
+        held = step.holding(self.ticker.base).free
+        return [nt.sell(self.ticker, held)] if held > 0 else []
+
+
+nt.serve(Crossover)
+```
+
+Run the file. It prints an address:
+
+```
+Serving Crossover at http://127.0.0.1:9000/
+```
+
+In Neurotrader, add the algorithm **Remote** to a simulation and enter that address. Keep the program running for as long
+as the simulation or the live run does. `examples/crossover.py` is the same algorithm in full.
+
+## What you can write
+
+| Method | When it is called | What it is for |
+|---|---|---|
+| `indicators` | once for each run | name the indicators you want |
+| `validate` | before a run starts | refuse tickers or parameters you cannot trade, with `raise nt.Refusal("...")` |
+| `setup` | once, before the first step | keep the tickers |
+| `step` | at every time boundary | decide, and return a list of orders |
+| `store_state`, `restore_state` | when a run is paused and resumed | keep what only your algorithm knows |
+
+Only `step` is required. Every run gets an instance of its own, so keep state on `self` and never in a global.
+
+## In a step
+
+| | |
+|---|---|
+| `step.candle(ticker)` | the candle that just closed, or `None` if this ticker has none here |
+| `step.indicator("fast")` | the value of an indicator, or `None` while it warms up |
+| `step.holding(ticker.quote)` | `free` and `frozen` of one asset |
+| `step.open_orders` | your orders that still work at the broker |
+| `step.fills` | what was executed since the previous step |
+| `step.account` | equity, liabilities and the margin terms |
+
+An order trades after the step that returned it, never on the candle that led to it.
+
+## Orders
+
+```python
+nt.buy(ticker, 0.5)  # at market
+nt.buy(ticker, 0.5, nt.Limit(100.0))
+nt.sell(ticker, 0.5, nt.StopLoss(90.0))
+nt.sell(ticker, 0.5, nt.StopLimit(90.0, 89.5), time_in_force=nt.TimeInForce.DAY)
+nt.cancel(order)
+```
+
+The order types are `Market`, `Limit`, `StopMarket`, `StopLimit`, `TakeProfit` and `StopLoss`. A quantity or a price that
+is not a finite number above zero raises an error on the line that makes the order.
+
+An order cannot be changed. To move one, return a cancel and then the new order, in that sequence: the cancel releases
+the money that the new order needs.
+
+## Indicators
+
+Neurotrader computes the indicators, so their values are the same as in its own algorithms. There are `sma`, `ema`,
+`bollinger`, `rsi`, `roc`, `macd`, `donchian` and `atr`. An indicator with several outputs names each of them:
+
+```python
+def indicators(self):
+    return [nt.bollinger("bands", 20, 2.0), nt.rsi("strength", source="all")]
+
+
+# in step
+step.indicator("bands.upper")
+step.indicator("strength", self.ticker)  # source="all" gives every ticker an indicator of its own
+```
+
+## Parameters
+
+The arguments of the constructor are the parameters. Notes in the annotation say which values make sense:
+
+```python
+from typing import Annotated
+
+
+def __init__(self, period: Annotated[int, nt.Param(2, 200, "Candles in the window")] = 20) -> None:
+    self.period = period
+```
+
+To serve other values than the defaults, pass a function: `nt.serve(lambda: Crossover(fast=5))`.
+
+## Random numbers and the log
+
+Take every random number from `self.random`. Neurotrader chooses its seed and records it, so the run can be repeated. A
+pause keeps its position.
+
+`self.log` is an ordinary Python logger that writes to the log of the engine.
+
+## Faster backtests
+
+Every step is a message between two programs. The WebSocket transport costs less for each of them:
+
+```
+pip install neurotrader[websocket]
+```
+
+```python
+nt.serve(Crossover, transport="websocket")
+```
+
+## Who can reach your program
+
+Nothing checks who calls your program. It therefore listens only on your own computer, and refuses requests that come
+from a web page. Pass another `host` to `serve` only in a network you trust.
+
+## Development
+
+```
+python -m venv .venv
+pip install -e . --group dev
+pytest
+mypy
+ruff check . && ruff format --check .
+```
+
+## Licence
+
+[Mozilla Public License 2.0](LICENSE). It applies to the files of this package. An algorithm you write with it is your
+own work, and you may license it as you like.
