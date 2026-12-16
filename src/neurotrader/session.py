@@ -22,7 +22,7 @@ from .errors import Refusal
 from .indicators import declaration
 from .market import Ticker
 from .step import Step
-from .trading import CancelOrder, CloseOrder, SubmitOrder
+from .trading import Action, CancelOrder, CloseOrder, SubmitOrder
 
 PROTOCOL_VERSION = 1
 
@@ -202,22 +202,21 @@ def _step(session: _Session, params: Mapping[str, Any]) -> dict[str, Any]:
     if seq <= session.seq:
         raise _ProtocolError(INVALID_PARAMS, f"step {seq} was already answered")
     session.seq = seq
-    return {"actions": decide(session.algorithm, Step(params))}
+    return {"actions": [action.to_wire() for action in decide(session.algorithm, Step(params))]}
 
 
-def decide(algorithm: Algorithm, step: Step) -> list[dict[str, Any]]:
-    """Runs one step and returns its actions as the engine reads them."""
-    actions = algorithm.step(step)
-    if actions is None:
+def decide(algorithm: Algorithm, step: Step) -> list[Action]:
+    """Runs one step, and checks that what came back is a list of actions."""
+    returned = algorithm.step(step)
+    if returned is None:
         return []
-    if isinstance(actions, (SubmitOrder, CancelOrder, CloseOrder)):
+    if isinstance(returned, (SubmitOrder, CancelOrder, CloseOrder)):
         raise TypeError("step() must return a list of actions; put this one in a list")
-    wire = []
+    actions = list(returned)
     for action in actions:
         if not isinstance(action, (SubmitOrder, CancelOrder, CloseOrder)):
             raise TypeError(f"step() must return actions such as buy(ticker, 1.0), not {action!r}")
-        wire.append(action.to_wire())
-    return wire
+    return actions
 
 
 def _parameters(session: _Session, _: Mapping[str, Any]) -> dict[str, Any]:

@@ -32,6 +32,10 @@ MAX_MESSAGE = 64 * 1024 * 1024
 
 Transport = Literal["http", "websocket"]
 
+IN_ENGINE = False
+"""Set where the engine itself imports the file, see :mod:`neurotrader.plugin`. :func:`serve` then does nothing: a file
+that calls it without the guard ``if __name__ == "__main__"`` would otherwise never finish loading."""
+
 
 class Server:
     """Serves an algorithm in the background. Use it as a context manager, or call :meth:`start` and :meth:`stop`.
@@ -115,8 +119,8 @@ class Server:
             subprotocols=[Subprotocol(SUBPROTOCOL)],
             compression=None,
             max_size=MAX_MESSAGE,
-            # The engine reads its side only while it waits for a reply. Between two steps of a live run it would not
-            # answer a ping, and the server would take a healthy connection for a dead one.
+            # Engines up to 1.0.0-beta.4 read their side only while they wait for a reply. Between two steps of a live
+            # run they do not answer a ping, and the server would take a healthy connection for a dead one.
             ping_interval=None,
         )
 
@@ -180,6 +184,8 @@ def serve(factory: Factory, *, host: str = "127.0.0.1", port: int = 9000, transp
     ``port=0`` takes any free port. ``transport="websocket"`` needs the extra ``neurotrader[websocket]``, and is faster
     for a backtest. A ``host`` other than the loopback address lets every machine that can reach it use the algorithm.
     """
+    if IN_ENGINE:
+        return
     with Server(factory, host=host, port=port, transport=transport) as server:
         print(f"Serving {server.name} at {server.url}", flush=True)
         if not _is_loopback(host):

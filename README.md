@@ -147,6 +147,28 @@ pip install neurotrader[websocket]
 nt.serve(Crossover, transport="websocket")
 ```
 
+## As a plugin
+
+The program above has to run for as long as Neurotrader uses it. Neurotrader can also load the class itself, as a plugin.
+It then appears under its own name in the list of algorithms, with its parameters, and nothing has to be started.
+
+A plugin needs an `id`, a UUID that never changes. `python -m uuid` prints one:
+
+```python
+class Crossover(nt.Algorithm):
+    id = "6f1c7c1e-2f0b-4b0e-9a53-0d6c8a1f5b7d"
+    name = "SMA crossover"
+```
+
+Put the file in a folder of its own. Neurotrader looks at the Python files at the top of the folder, or of its `src`
+folder if there is one, and offers every algorithm that has an `id`. The plugin is named after the folder, or after the
+`name` in a `pyproject.toml`. Three things are different from a program of your own:
+
+- `nt.serve` does nothing there, so the same file works in both forms.
+- What you print goes to the log of the engine.
+- Import your own files at the top of a file and not inside a function. A plugin that runs inside the engine shares its
+  interpreter with other plugins, and can no longer find them later.
+
 ## Who can reach your program
 
 Nothing checks who calls your program. It therefore listens only on your own computer, and refuses requests that come
