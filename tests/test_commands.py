@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import os
+import shutil
 import subprocess
 import sys
 import zipfile
@@ -90,3 +91,17 @@ def test_the_tests_of_a_project_run(tmp_path: Path) -> None:
     assert "test_it_buys" in output
     write(tmp_path, tests__test_mine=TEST.replace("EXPECTED", "2"))
     assert run(tmp_path, "test")[0] == 1
+
+
+def test_the_example_plugin_builds_and_passes_its_tests(tmp_path: Path) -> None:
+    """Neurotrader starts a project written by hand from this example, and the assistant reads it."""
+    project = tmp_path / "trend"
+    shutil.copytree(
+        Path(__file__).parent.parent / "examples/trend", project, ignore=shutil.ignore_patterns("__pycache__")
+    )
+    for command in ("build", "test"):
+        ran = subprocess.run(
+            [sys.executable, "-B", "-m", "neurotrader", command], cwd=project, capture_output=True, text=True
+        )
+        assert ran.returncode == 0, ran.stdout + ran.stderr
+    assert [path.name for path in (project / "dist").iterdir()] == ["trend.zip"]

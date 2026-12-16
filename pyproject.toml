@@ -51,6 +51,8 @@ filterwarnings = ["error"]
 strict = true
 files = ["src", "examples", "tests"]
 mypy_path = "src"
+# A project of its own, whose test has the name of one of ours. test_commands.py runs it.
+exclude = ["^examples/trend/"]
 
 [tool.ruff]
 line-length = 120

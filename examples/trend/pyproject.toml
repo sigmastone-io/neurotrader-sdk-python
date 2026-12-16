@@ -1,0 +1,7 @@
+# The name is the plugin's name in Neurotrader. Neurotrader runs the plugin in the Python it comes with, which has the
+# standard library, NumPy and the package neurotrader. Nothing named here is installed there.
+[project]
+name = "trend"
+version = "0.1.0"
+requires-python = ">=3.11"
+dependencies = ["neurotrader"]
