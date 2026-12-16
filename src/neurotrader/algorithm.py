@@ -18,6 +18,7 @@ from typing import Annotated, Any, ClassVar, Literal, Self, get_args, get_origin
 from .errors import Refusal
 from .indicators import Indicator, declaration
 from .market import Ticker
+from .slots import Slot, assign, check
 from .step import Step
 from .trading import Action
 
@@ -118,6 +119,10 @@ class Algorithm:
     categories: ClassVar[Iterable[str]] = ()
     """Any of ``CATEGORIES``, for the engine's catalog."""
 
+    slots: ClassVar[Sequence[Slot]] = ()
+    """The instruments the algorithm takes, where it takes certain ones. :meth:`validate` and :meth:`setup` then get one
+    ticker for each slot, in this order, and tickers that do not fit are refused before either is called."""
+
     log: logging.Logger
     """Writes to the engine's log. It is an ordinary logger, ready before the constructor runs."""
 
@@ -156,7 +161,7 @@ class Algorithm:
         return ()
 
     def setup(self, tickers: Sequence[Ticker]) -> None:
-        """Called once before the first step, with the tickers in the engine's order."""
+        """Called once before the first step, with the tickers in the order of :attr:`slots`, or in the engine's."""
 
     def step(self, step: Step) -> Iterable[Action] | None:
         """Decide. Return the orders to place and to cancel, in order, or nothing.
@@ -202,6 +207,13 @@ class Algorithm:
 
     # What describes the algorithm to the engine.
 
+    def _arrange(self, tickers: Sequence[Ticker]) -> Sequence[Ticker]:
+        """The tickers as the author's methods get them."""
+        if not self.slots:
+            return tickers
+        check(type(self).__name__, self.slots)
+        return assign(self.display_name(), self.slots, tickers)
+
     @classmethod
     def display_name(cls) -> str:
         return cls.name or cls.__name__
@@ -226,6 +238,7 @@ class Algorithm:
         unknown = sorted(set(cls.categories) - CATEGORIES)
         if unknown:
             raise ValueError(f"{cls.__name__}.categories holds {unknown}; there are: {sorted(CATEGORIES)}")
+        check(cls.__name__, cls.slots)
         return {
             "id": identity,
             "name": cls.display_name(),
@@ -233,6 +246,7 @@ class Algorithm:
             "category": sorted(set(cls.categories)),
             "parameter_schema": cls.parameter_schema(),
             "indicators": cls._default_declaration(),
+            "slots": [slot.to_wire() for slot in cls.slots] or None,
         }
 
     @classmethod

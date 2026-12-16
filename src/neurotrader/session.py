@@ -186,12 +186,12 @@ def _tickers(params: Mapping[str, Any]) -> tuple[Ticker, ...]:
 
 
 def _validate(session: _Session, params: Mapping[str, Any]) -> dict[str, Any]:
-    session.algorithm.validate(_tickers(params))
+    session.algorithm.validate(session.algorithm._arrange(_tickers(params)))
     return {}
 
 
 def _setup(session: _Session, params: Mapping[str, Any]) -> dict[str, Any]:
-    session.algorithm.setup(_tickers(params))
+    session.algorithm.setup(session.algorithm._arrange(_tickers(params)))
     return {}
 
 

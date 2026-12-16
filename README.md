@@ -114,6 +114,22 @@ step.indicator("bands.upper")
 step.indicator("strength", self.ticker)  # source="all" gives every ticker an indicator of its own
 ```
 
+## Instruments
+
+An algorithm that takes certain instruments, or more than one, says which:
+
+```python
+class Filtered(nt.Algorithm):
+    slots = (nt.Slot("filter", "signal", base="crypto"), nt.Slot("traded", quote="fiat"))
+
+    def setup(self, tickers):
+        self.filter, self.traded = tickers
+```
+
+`validate` and `setup` then get one ticker for each slot, in this order. Neurotrader refuses other tickers before the run
+starts, and says why. A side of an instrument can require a class (`fiat`, `crypto`, `stock`, `etf` or `fund`) or one asset
+(`nt.Asset(id, "EUR", "Euro")`). Without `slots`, the tickers come as the user chose them.
+
 ## Parameters
 
 The arguments of the constructor are the parameters. Notes in the annotation say which values make sense:

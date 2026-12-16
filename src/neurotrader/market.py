@@ -8,7 +8,9 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Any
+from typing import Any, Literal, TypeAlias
+
+AssetClass: TypeAlias = Literal["fiat", "crypto", "stock", "etf", "fund"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -16,7 +18,8 @@ class Ticker:
     """One instrument the algorithm reads, and may trade.
 
     ``base`` and ``quote`` are the ids of the two assets, which is what holdings are keyed by. Buying one unit of a
-    ticker pays its price in ``quote`` and receives one unit of ``base``.
+    ticker pays its price in ``quote`` and receives one unit of ``base``. The classes are ``None`` where Neurotrader
+    does not say them.
     """
 
     id: str
@@ -24,11 +27,19 @@ class Ticker:
     base: str
     quote: str
     market: str
+    base_class: AssetClass | None = None
+    quote_class: AssetClass | None = None
 
     @classmethod
     def from_wire(cls, wire: Mapping[str, Any]) -> Ticker:
         return cls(
-            id=wire["id"], symbol=wire["symbol"], base=wire["base"], quote=wire["quote"], market=str(wire["market"])
+            id=wire["id"],
+            symbol=wire["symbol"],
+            base=wire["base"],
+            quote=wire["quote"],
+            market=str(wire["market"]),
+            base_class=wire.get("base_class"),
+            quote_class=wire.get("quote_class"),
         )
 
     def __str__(self) -> str:

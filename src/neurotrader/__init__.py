@@ -22,8 +22,9 @@ from .indicators import (
     rsi,
     sma,
 )
-from .market import Candle, Ticker
+from .market import AssetClass, Candle, Ticker
 from .server import Server, serve
+from .slots import Asset, Slot
 from .step import Step
 from .trading import (
     Account,
@@ -59,6 +60,8 @@ __all__ = [
     "Account",
     "Action",
     "Algorithm",
+    "Asset",
+    "AssetClass",
     "CancelOrder",
     "Candle",
     "CloseOrder",
@@ -77,6 +80,7 @@ __all__ = [
     "Refusal",
     "Server",
     "Side",
+    "Slot",
     "Source",
     "Step",
     "StopLimit",

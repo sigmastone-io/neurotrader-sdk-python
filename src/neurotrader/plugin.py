@@ -269,7 +269,7 @@ class _Instance:
             LOG.write(1, self._cls.display_name(), text)
 
     def validate(self, payload: bytes) -> bytes:
-        self.algorithm.validate(_tickers(json.loads(payload)))
+        self.algorithm.validate(self.algorithm._arrange(_tickers(json.loads(payload))))
         return b""
 
     def setup(self, payload: bytes) -> bytes:
@@ -277,7 +277,7 @@ class _Instance:
         tickers = _tickers(request["tickers"])
         self._columns = [series["column"] for series in request["series"]]
         self._tickers = frozenset(ticker.id for ticker in tickers)
-        self.algorithm.setup(tickers)
+        self.algorithm.setup(self.algorithm._arrange(tickers))
         return b""
 
     def step(self, payload: bytes) -> bytes:

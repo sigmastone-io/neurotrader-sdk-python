@@ -29,7 +29,7 @@ from uuid import NAMESPACE_OID, uuid5
 
 from .algorithm import Algorithm
 from .indicators import Indicator, Symbol
-from .market import Candle, Ticker
+from .market import AssetClass, Candle, Ticker
 from .session import decide
 from .step import Step
 from .trading import Account, Action, Fill, Holding, Order
@@ -44,11 +44,24 @@ _OUTPUTS = {
 """The series of the indicators that have several. Every other kind has one, with the name of the indicator."""
 
 
-def ticker(base: str, quote: str, market: str = "test") -> Ticker:
-    """A ticker of two assets named by their symbols. The same symbols always give the same ids."""
+def ticker(
+    base: str,
+    quote: str,
+    market: str = "test",
+    *,
+    base_class: AssetClass = "crypto",
+    quote_class: AssetClass = "fiat",
+    base_id: str | None = None,
+    quote_id: str | None = None,
+) -> Ticker:
+    """A ticker of two assets named by their symbols. The same symbols always give the same ids.
+
+    Give ``base_id`` or ``quote_id`` for a slot of the algorithm that takes one asset only.
+    """
     symbol = f"{base}{quote}"
     ids = (str(uuid5(NAMESPACE_OID, name)) for name in (f"{market}:{symbol}", base, quote))
-    return Ticker(next(ids), symbol, next(ids), next(ids), market)
+    own, first, second = ids
+    return Ticker(own, symbol, base_id or first, quote_id or second, market, base_class, quote_class)
 
 
 def candle(
@@ -89,8 +102,8 @@ class Run:
         self._number = 0
         algorithm.seed(seed)
         self._series = [series for entry in algorithm.indicators() for series in _series(entry, tickers)]
-        algorithm.validate(tickers)
-        algorithm.setup(tickers)
+        algorithm.validate(algorithm._arrange(tickers))
+        algorithm.setup(algorithm._arrange(tickers))
 
     def step(
         self,

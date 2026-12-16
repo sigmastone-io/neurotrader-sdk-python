@@ -59,6 +59,7 @@ def test_the_constructor_is_the_parameter_schema() -> None:
             "version": 1,
             "indicators": [{"name": "a", "kind": "sma", "params": {"period": 9}, "source": "first"}],
         },
+        "slots": None,
     }
 
 
