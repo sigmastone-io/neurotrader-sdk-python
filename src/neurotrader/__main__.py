@@ -42,6 +42,9 @@ def main(arguments: Sequence[str] | None = None) -> int:
     folder: Path = given.folder.resolve()
     if not folder.is_dir():
         parser.error(f"{given.folder} is not a folder")
+    # Python takes a compiled copy for current when the second and the size of its source are the same, so a file edited
+    # twice within a second could be tested as it was before. It also keeps __pycache__ out of the author's folder.
+    sys.dont_write_bytecode = True
     return _build(folder) if given.command == "build" else _test(folder)
 
 

@@ -91,6 +91,7 @@ def test_the_tests_of_a_project_run(tmp_path: Path) -> None:
     assert "test_it_buys" in output
     write(tmp_path, tests__test_mine=TEST.replace("EXPECTED", "2"))
     assert run(tmp_path, "test")[0] == 1
+    assert not list(tmp_path.rglob("__pycache__"))
 
 
 def test_the_example_plugin_builds_and_passes_its_tests(tmp_path: Path) -> None:
