@@ -14,6 +14,7 @@ import sys
 import textwrap
 import uuid
 from collections.abc import Iterator
+from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
@@ -88,24 +89,34 @@ class Bridge:
         assert status == OK, reply
         return json.loads(reply) if reply else None
 
-    def setup(self, *columns: str) -> None:
+    def setup(self, *columns: str, rules: Any = None) -> None:
         self.call(VALIDATE, [BTCEUR])
-        self.call(SETUP, {"tickers": [BTCEUR], "series": [{"entry": c, "ticker": None, "column": c} for c in columns]})
+        series = [{"entry": c, "ticker": None, "column": c} for c in columns]
+        self.call(SETUP, {"tickers": [BTCEUR], "rules": rules or {}, "series": series})
 
-    def step(self, *values: float, close: float = 100.0) -> bytes:
+    def step(self, *values: float, close: str = "100.0") -> bytes:
         status, reply = self.raw(STEP, frame(close, *values))
         assert status == OK, reply
         return reply
 
 
-def frame(close: float, *values: float) -> bytes:
+def amount(text: str) -> bytes:
+    _, digits, exponent = Decimal(text).as_tuple()
+    assert isinstance(exponent, int)
+    return struct.pack("<IQI", -exponent << 16, int("".join(map(str, digits))), 0)
+
+
+def frame(close: str, *values: float) -> bytes:
     ticker, quote = uuid.UUID(BTCEUR["id"]).bytes, uuid.UUID(BTCEUR["quote"]).bytes
     return b"".join(
         (
             struct.pack("<IIII", 1, 1, 0, 0),
-            struct.pack("<16sqq8dQ24x", ticker, 0, 59_999_999, close, close, close, close, 1.0, 1.0, 1.0, 1.0, 1),
-            struct.pack("<16sdd16x", quote, 1000.0, 0.0),
-            struct.pack("<15dI4B2d", 1000.0, 0.0, 1000.0, float("inf"), *[0.0] * 11, 0, 0, 0, 0, 0, 0.0, 0.0),
+            struct.pack("<16sqq", ticker, 0, 59_999_999),
+            amount(close) * 4,
+            struct.pack("<8dQ24x", *[float(close)] * 4, 1.0, 1.0, 1.0, 1.0, 1),
+            quote + amount("1000.00") + amount("0") + bytes(16),
+            b"".join(map(amount, ("1000.00", "0", "1000.00", "0", "0"))),
+            struct.pack("<12dI4B16x", float("inf"), *[0.0] * 11, 0, 0, 0, 0, 0),
             struct.pack(f"<{len(values)}d", *values),
         )
     )
@@ -116,7 +127,7 @@ def test_the_example_runs_as_a_plugin_unchanged(tmp_path: Path, interpreter: Lin
     loaded = Plugin(str(tmp_path))
     manifest = json.loads(loaded.manifest())
     assert manifest["name"] == tmp_path.name
-    assert manifest["abi_version"] == 2
+    assert manifest["abi_version"] == 3
     (definition,) = manifest["algorithms"]
     assert definition["name"] == "SMA Crossover (Python)"
     assert definition["host_indicators"] is True
@@ -125,13 +136,14 @@ def test_the_example_runs_as_a_plugin_unchanged(tmp_path: Path, interpreter: Lin
     bridge = Bridge(loaded, {"fast": 2, "slow": 4})
     assert bridge.call(PARAMETERS) == {"fast": 2, "slow": 4}
     assert [entry["name"] for entry in bridge.call(INDICATORS)["indicators"]] == ["fast", "slow"]
-    bridge.setup("fast", "slow")
+    bridge.setup("fast", "slow", rules={BTCEUR["id"]: {"quantity_step": "0.01", "notional_min": "5"}})
     assert bridge.step(float("nan"), float("nan")) == bytes(16)
     assert bridge.step(1.0, 2.0) == bytes(16)
-    reply = bridge.step(3.0, 2.0)
+    reply = bridge.step(3.0, 2.0, close="300.0")
     assert struct.unpack_from("<I", reply) == (1,)
-    assert struct.unpack_from("<d", reply, 16 + 48) == (1000.0 * 0.99 / 100.0,)
-    assert (3, "Crossover", "the averages crossed at 100.0") in interpreter
+    # 990 pays for 3.3 at 300.
+    assert reply[16 + 48 : 16 + 64] == amount("3.30")
+    assert (3, "Crossover", "the averages crossed at 300.0") in interpreter
 
     state = bridge.call(STORE)
     resumed = Bridge(loaded, {"fast": 2, "slow": 4})
@@ -160,7 +172,7 @@ def test_an_exception_names_its_line_and_its_traceback_is_logged_once(tmp_path: 
     bridge = Bridge(Plugin(package(tmp_path, mine=algorithm(body))))
     bridge.setup()
     for _ in range(3):
-        assert bridge.raw(STEP, frame(1.0)) == (RAISED, b"ZeroDivisionError: division by zero (mine.py, line 7)")
+        assert bridge.raw(STEP, frame("1.0")) == (RAISED, b"ZeroDivisionError: division by zero (mine.py, line 7)")
     ((level, target, text),) = interpreter
     assert (level, target) == (1, "Mine")
     assert "return 1 / 0" in text
@@ -173,14 +185,14 @@ def test_leaving_the_program_does_not_leave_the_engine(tmp_path: Path) -> None:
     """
     bridge = Bridge(Plugin(package(tmp_path, mine=algorithm(body))))
     bridge.setup()
-    assert bridge.raw(STEP, frame(1.0))[0] == RAISED
+    assert bridge.raw(STEP, frame("1.0"))[0] == RAISED
 
 
 def test_an_order_on_a_ticker_it_does_not_read_is_an_error(tmp_path: Path) -> None:
     other = "00000000-0000-0000-0000-000000000099"
-    bridge = Bridge(Plugin(package(tmp_path, mine=algorithm(f"def step(self, step): return [nt.buy('{other}', 1.0)]"))))
+    bridge = Bridge(Plugin(package(tmp_path, mine=algorithm(f"def step(self, step): return [nt.buy('{other}', 1)]"))))
     bridge.setup()
-    status, message = bridge.raw(STEP, frame(1.0))
+    status, message = bridge.raw(STEP, frame("1.0"))
     assert status == RAISED
     assert other in message.decode()
 
@@ -188,7 +200,7 @@ def test_an_order_on_a_ticker_it_does_not_read_is_an_error(tmp_path: Path) -> No
 def test_fills_arrive_with_the_next_step_and_once(tmp_path: Path) -> None:
     body = """
     def __init__(self): self.seen = []
-    def step(self, step): self.seen.append([fill.price for fill in step.fills])
+    def step(self, step): self.seen.append([str(fill.price) for fill in step.fills])
     def store_state(self): return self.seen
     """
     bridge = Bridge(Plugin(package(tmp_path, mine=algorithm(body))))
@@ -196,7 +208,7 @@ def test_fills_arrive_with_the_next_step_and_once(tmp_path: Path) -> None:
     assert bridge.raw(FILLS, (Path(__file__).parent / "frames" / "fills.bin").read_bytes()) == (OK, b"")
     bridge.step()
     bridge.step()
-    assert bridge.call(STORE) == {"state": [[98.25, 5.5], []]}
+    assert bridge.call(STORE) == {"state": [["98.25", "5.5"], []]}
 
 
 def test_the_seed_decides_and_a_resume_goes_on(tmp_path: Path) -> None:

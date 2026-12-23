@@ -18,6 +18,7 @@ from typing import Annotated, Any, ClassVar, Literal, Self, get_args, get_origin
 from .errors import Refusal
 from .indicators import Indicator, declaration
 from .market import Ticker
+from .rules import NO_RULES, InstrumentRules
 from .slots import Slot, assign, check
 from .step import Step
 from .trading import Action
@@ -130,6 +131,7 @@ class Algorithm:
     _buffer: _LogBuffer
     _seed: int | None
     _random: Random | None
+    _rules: Mapping[str, InstrumentRules] | None
 
     def __new__(cls, *args: Any, **kwargs: Any) -> Self:
         # Done here and not in __init__, so that a subclass that forgets super().__init__() loses nothing.
@@ -149,6 +151,7 @@ class Algorithm:
         self.log.addHandler(self._buffer)
         self._seed = None
         self._random = None
+        self._rules = None
         return self
 
     # What an author writes.
@@ -189,6 +192,16 @@ class Algorithm:
         raise Refusal(f"{self.display_name()} stores no state and was given one to restore")
 
     # What an author uses.
+
+    def rules(self, ticker: Ticker | str) -> InstrumentRules:
+        """What the venue allows in an order of ``ticker``: the tick, the step and the smallest order.
+
+        Available from :meth:`setup` on. Neurotrader holds every order to the same rules. An instrument whose venue
+        published none has empty ones, and an operation that needs a missing rule raises :class:`RulesError`.
+        """
+        if self._rules is None:
+            raise RuntimeError("self.rules is known from setup() on")
+        return self._rules.get(ticker.id if isinstance(ticker, Ticker) else ticker, NO_RULES)
 
     @property
     def random(self) -> Random:

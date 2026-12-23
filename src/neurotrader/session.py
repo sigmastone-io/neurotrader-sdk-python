@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 Sigmastone OÜ
 # SPDX-License-Identifier: MPL-2.0
 
-"""The program's side of the engine's remote protocol, version 1, without a network.
+"""The program's side of the engine's remote protocol, version 2, without a network.
 
 A message comes in as text and a reply goes out as text. The two bindings in ``server`` only carry them. Every session
 is one algorithm instance in one run, and the engine gives it its id.
@@ -21,10 +21,11 @@ from .algorithm import Algorithm
 from .errors import Refusal
 from .indicators import declaration
 from .market import Ticker
+from .rules import read_rules
 from .step import Step
 from .trading import Action, CancelOrder, CloseOrder, SubmitOrder
 
-PROTOCOL_VERSION = 1
+PROTOCOL_VERSION = 2
 
 PARSE_ERROR = -32700
 INVALID_REQUEST = -32600
@@ -191,6 +192,10 @@ def _validate(session: _Session, params: Mapping[str, Any]) -> dict[str, Any]:
 
 
 def _setup(session: _Session, params: Mapping[str, Any]) -> dict[str, Any]:
+    rules = params.get("rules")
+    if not isinstance(rules, dict):
+        raise _ProtocolError(INVALID_PARAMS, "rules must be an object")
+    session.algorithm._rules = read_rules(rules)
     session.algorithm.setup(session.algorithm._arrange(_tickers(params)))
     return {}
 
@@ -215,7 +220,7 @@ def decide(algorithm: Algorithm, step: Step) -> list[Action]:
     actions = list(returned)
     for action in actions:
         if not isinstance(action, (SubmitOrder, CancelOrder, CloseOrder)):
-            raise TypeError(f"step() must return actions such as buy(ticker, 1.0), not {action!r}")
+            raise TypeError(f"step() must return actions such as buy(ticker, quantity), not {action!r}")
     return actions
 
 

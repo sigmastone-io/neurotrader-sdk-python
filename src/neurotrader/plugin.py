@@ -34,10 +34,11 @@ from .algorithm import Algorithm
 from .errors import Refusal
 from .indicators import declaration
 from .market import Ticker
+from .rules import read_rules
 from .session import capture, decide, restore
 from .trading import Fill, SubmitOrder
 
-ABI_VERSION = 2
+ABI_VERSION = 3
 
 # The statuses and methods of the Rust SDK (src/abi/status.rs and src/abi/method.rs).
 OK = 0
@@ -277,6 +278,7 @@ class _Instance:
         tickers = _tickers(request["tickers"])
         self._columns = [series["column"] for series in request["series"]]
         self._tickers = frozenset(ticker.id for ticker in tickers)
+        self.algorithm._rules = read_rules(request["rules"])
         self.algorithm.setup(self.algorithm._arrange(tickers))
         return b""
 

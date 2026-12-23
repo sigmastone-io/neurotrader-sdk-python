@@ -18,7 +18,7 @@ import neurotrader as nt
 class Mine(nt.Algorithm):
     id = "0d4be6c5-1c0c-4f4c-8f3a-6a1c5b1f2e90"
     def step(self, step):
-        return [nt.buy(self.ticker, 1.0)]
+        return [nt.buy(self.ticker, 1)]
     def setup(self, tickers):
         self.ticker = tickers[0]
 

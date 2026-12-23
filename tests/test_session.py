@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Sequence
+from decimal import Decimal
 from typing import Any
 
 import pytest
@@ -45,7 +46,7 @@ def test_the_handshake_names_the_program_and_its_indicators() -> None:
             return [nt.sma("a", 3)]
 
     assert Engine(Declares).open() == {
-        "protocol": 1,
+        "protocol": 2,
         "name": "demo",
         "description": "One average.",
         "indicators": {
@@ -56,7 +57,7 @@ def test_the_handshake_names_the_program_and_its_indicators() -> None:
 
 
 def test_a_version_it_does_not_speak_is_refused_by_code() -> None:
-    error = Engine(Recorder).error("initialize", protocol=[2, 3], seed=1)
+    error = Engine(Recorder).error("initialize", protocol=[1, 3], seed=1)
     assert error["code"] == -32002
 
 
@@ -67,40 +68,64 @@ def test_a_step_shows_the_account_and_the_market() -> None:
         "parent_id": "p",
         "ticker": BTCEUR["id"],
         "side": "buy",
-        "price": 1.0,
-        "quantity": 2.0,
-        "fee": 0.1,
+        "price": "1.0",
+        "quantity": "2.0",
+        "fee": "0.1",
         "fee_asset": EUR,
         "timestamp": "2026-10-09T14:00:00Z",
     }
     margin = {
-        "assets": 10.0,
-        "liabilities": 5.0,
-        "equity": 5.0,
+        "assets": "10.0",
+        "liabilities": "5.0",
+        "equity": "5.0",
         "margin_level": 2.0,
         "margin_call": True,
         "liquidated": False,
-        "borrowings": {EUR: {"borrowed": 4.0, "interest": 1.0}},
+        "borrowings": {EUR: {"borrowed": "4.0", "interest": "1.0"}},
         "terms": {
             "leverage_levels": [2.0, 3.0],
             "margin_call_level": 1.3,
             "normal_level": 1.5,
             "liquidation_level": 1.1,
         },
+        "settlement": {"settled": "7.5", "unsettled": "2.5"},
     }
-    assert engine.call("step", **step(1, 50.0, fills=[fill], account=margin)) == {"actions": []}
+    assert engine.call("step", **step(1, "50.10", fills=[fill], account=margin)) == {"actions": []}
     seen = algorithm.steps[0]
     candle = seen.candle(algorithm.ticker)
     assert candle is not None
-    assert (seen.number, candle.close, candle.number_of_trades) == (1, 50.0, 1)
+    assert (seen.number, str(candle.close), candle.close_f64, candle.number_of_trades) == (1, "50.10", 50.1, 1)
     assert candle.close_time.utcoffset() is not None
-    assert seen.holding(EUR).free == 1000.0
-    assert seen.holding(BTC) == nt.Holding(0.0, 0.0)
+    assert seen.holding(EUR).free == 1000
+    assert seen.holding(BTC) == nt.Holding()
     assert seen.fills[0].parent_id == "p"
-    assert seen.account.borrowings[EUR].total == 5.0
+    assert seen.account.borrowings[EUR].total == 5
     assert seen.account.terms is not None
     assert seen.account.terms.leverage_levels == (2.0, 3.0)
+    assert seen.account.settlement == nt.Settlement(Decimal("7.5"), Decimal("2.5"))
     assert seen.open_orders == ()
+
+
+def test_the_rules_arrive_with_setup() -> None:
+    class Reads(Recorder):
+        def validate(self, tickers: Sequence[nt.Ticker]) -> None:
+            with pytest.raises(RuntimeError, match=r"from setup\(\) on"):
+                self.rules(tickers[0])
+
+        def setup(self, tickers: Sequence[nt.Ticker]) -> None:
+            super().setup(tickers)
+            self.sold = self.rules(self.ticker).floor_quantity(Decimal("0.00029"))
+
+    algorithm = Reads()
+    engine = Engine(lambda: algorithm)
+    engine.open(rules={BTCEUR["id"]: {"quantity_step": "0.00001", "notional_applies_to_market": False}})
+    assert str(algorithm.sold) == "0.00029"
+    assert algorithm.rules(algorithm.ticker.id).price_tick is None
+    assert algorithm.rules("another") == nt.InstrumentRules()
+
+    engine = Engine(Recorder)
+    engine.call("initialize", protocol=[2], seed=1)
+    assert engine.error("setup", tickers=[BTCEUR])["code"] == -32602
 
 
 def test_a_step_without_a_candle_and_with_fields_it_does_not_know() -> None:
@@ -121,7 +146,7 @@ def test_an_indicator_that_warms_up_is_none_and_one_not_declared_is_an_error() -
 
 def test_actions_leave_in_the_order_they_were_returned() -> None:
     engine, algorithm = recorded()
-    algorithm.answer = (action for action in [nt.cancel("o"), nt.buy(algorithm.ticker, 1.0)])
+    algorithm.answer = (action for action in [nt.cancel("o"), nt.buy(algorithm.ticker, 1)])
     actions = engine.call("step", **step(1))["actions"]
     assert [action["type"] for action in actions] == ["cancel_order", "submit_order"]
 
@@ -144,11 +169,11 @@ def test_a_refusal_carries_its_message_and_a_defect_its_type(capsys: pytest.Capt
             raise KeyError("missing")
 
     engine = Engine(Fails)
-    engine.call("initialize", protocol=[1], seed=1)
+    engine.call("initialize", protocol=[2], seed=1)
     refusal = engine.error("validate", tickers=[BTCEUR])
     assert (refusal["code"], refusal["message"]) == (-32000, "needs two pairs")
     assert capsys.readouterr().err == ""
-    defect = engine.error("setup", tickers=[BTCEUR])
+    defect = engine.error("setup", tickers=[BTCEUR], rules={})
     assert (defect["code"], defect["message"]) == (-32603, "KeyError: 'missing'")
     assert defect["data"]["log"] == [{"level": "warn", "target": "Fails", "message": "about to fail"}]
     assert "Traceback" in capsys.readouterr().err
@@ -214,7 +239,7 @@ def test_two_sessions_share_nothing() -> None:
     engine.open("one", seed=1)
     engine.open("two", seed=2)
     assert rolls(engine, "one", range(1, 4)) != rolls(engine, "two", range(1, 4))
-    assert engine.error("initialize", "one", protocol=[1], seed=1)["code"] == -32602
+    assert engine.error("initialize", "one", protocol=[2], seed=1)["code"] == -32602
 
 
 def test_a_state_the_program_did_not_write_is_refused() -> None:

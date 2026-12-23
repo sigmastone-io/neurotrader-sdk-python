@@ -15,6 +15,8 @@ The package needs Python 3.11 or later and nothing else.
 ## A first algorithm
 
 ```python
+from decimal import Decimal
+
 import neurotrader as nt
 
 
@@ -30,6 +32,9 @@ class Crossover(nt.Algorithm):
 
     def setup(self, tickers):
         self.ticker = tickers[0]
+        self.sizes = self.rules(self.ticker)
+        if self.sizes.quantity_step is None:
+            self.sizes = nt.InstrumentRules(quantity_step=Decimal("0.00000001"))
 
     def step(self, step):
         candle = step.candle(self.ticker)
@@ -41,9 +46,11 @@ class Crossover(nt.Algorithm):
         if before is None or before == self.above:
             return []
         if self.above:
-            return [nt.buy(self.ticker, step.holding(self.ticker.quote).free * 0.99 / candle.close)]
-        held = step.holding(self.ticker.base).free
-        return [nt.sell(self.ticker, held)] if held > 0 else []
+            cash = step.holding(self.ticker.quote).free * Decimal("0.99")
+            quantity = self.sizes.affordable(cash, candle.close)
+            return [nt.buy(self.ticker, quantity)] if quantity else []
+        quantity = self.sizes.sellable(step.holding(self.ticker.base).free, candle.close)
+        return [nt.sell(self.ticker, quantity)] if quantity else []
 
 
 nt.serve(Crossover)
@@ -64,7 +71,7 @@ as the simulation or the live run does. `examples/crossover.py` is the same algo
 |---|---|---|
 | `indicators` | once for each run | name the indicators you want |
 | `validate` | before a run starts | refuse tickers or parameters you cannot trade, with `raise nt.Refusal("...")` |
-| `setup` | once, before the first step | keep the tickers |
+| `setup` | once, before the first step | keep the tickers, and read the rules of each |
 | `step` | at every time boundary | decide, and return a list of orders |
 | `store_state`, `restore_state` | when a run is paused and resumed | keep what only your algorithm knows |
 
@@ -74,7 +81,7 @@ Only `step` is required. Every run gets an instance of its own, so keep state on
 
 | | |
 |---|---|
-| `step.candle(ticker)` | the candle that just closed, or `None` if this ticker has none here |
+| `step.candle(ticker)` | the candle that just closed, or `None` if this ticker has none here. `close` is exact, `close_f64` is a float |
 | `step.indicator("fast")` | the value of an indicator, or `None` while it warms up |
 | `step.holding(ticker.quote)` | `free` and `frozen` of one asset |
 | `step.open_orders` | your orders that still work at the broker |
@@ -83,18 +90,66 @@ Only `step` is required. Every run gets an instance of its own, so keep state on
 
 An order trades after the step that returned it, never on the candle that led to it.
 
+## Amounts
+
+A price, a quantity, a balance and a fee are amounts. Each of them is a `decimal.Decimal`, the exact number that the venue
+wrote. A `float` cannot hold most of these numbers: 0.00029 divided into steps of 0.00001 is 29 steps, and a `float` counts
+28. An indicator, a volume, a leverage and a margin level are statistics, and they are floats.
+
+Decide with floats and size with decimals:
+
+- A comparison may mix the two: `candle.close > step.indicator("fast")` is correct.
+- A calculation may not. Python raises a `TypeError` for `candle.close - step.indicator("fast")`, so take
+  `candle.close_f64` there.
+- An order takes no `float`. The rules of the instrument, below, make a price or a quantity of what you computed.
+
+`nt.from_f64(x)` converts a `float` to the shortest decimal that reads back as the same number, so 0.1 becomes 0.1.
+`nt.to_f64(d)` goes the other way. Do not write `Decimal(x)` for a `float`: `Decimal(0.1)` has 55 decimal places. Write
+your own constants as text, as in `Decimal("0.99")`.
+
+An amount has at most 28 decimal places. An order with a number that does not fit is an error, and nothing is rounded
+without your saying so. The result of a division usually has too many places, which is one more reason to size an order
+with the rules.
+
+## The rules of an instrument
+
+A venue accepts a price only on a certain grid, the tick, and a quantity only in whole steps. It also has a smallest order.
+`self.rules(ticker)` returns these rules, from `setup` on:
+
+| | |
+|---|---|
+| `rules.affordable(cash, price)` | the largest quantity that `cash` pays for, or `None` if it is too small for the venue |
+| `rules.sellable(balance, price)` | what one order can sell of `balance`, or `None` if it is too small for the venue |
+| `rules.floor_quantity(quantity)` | the quantity rounded down to the step |
+| `rules.price(value, nt.Rounding.NEAREST)` | the price on the tick nearest to `value`, which may be a float. `DOWN` and `UP` choose the direction |
+| `rules.is_on_tick(price)` | whether the venue accepts the price |
+| `rules.notional(quantity, price)` | the exact price of a quantity |
+
+The rules themselves are there too: `price_tick`, `quantity_step`, `quantity_min`, `notional_min` and others. All of these
+calculations are exact.
+
+Neurotrader holds every order to the same rules, in a simulation as well. It rounds a quantity down to the step, and refuses
+a price that is off the tick or an order that is too small.
+
+Not every venue publishes its rules. A rule that is missing is `None`, and an operation that needs it raises
+`nt.RulesError`. The example above chooses a step of its own for that case.
+
 ## Orders
 
 ```python
-nt.buy(ticker, 0.5)  # at market
-nt.buy(ticker, 0.5, nt.Limit(100.0))
-nt.sell(ticker, 0.5, nt.StopLoss(90.0))
-nt.sell(ticker, 0.5, nt.StopLimit(90.0, 89.5), time_in_force=nt.TimeInForce.DAY)
+rules = self.rules(ticker)
+half = Decimal("0.5")
+stop = rules.price(candle.close_f64 * 0.95, nt.Rounding.DOWN)
+
+nt.buy(ticker, half)  # at market
+nt.buy(ticker, half, nt.Limit(candle.close))
+nt.sell(ticker, half, nt.StopLoss(stop))
+nt.sell(ticker, half, nt.StopLimit(stop, stop), time_in_force=nt.TimeInForce.DAY)
 nt.cancel(order)
 ```
 
 The order types are `Market`, `Limit`, `StopMarket`, `StopLimit`, `TakeProfit` and `StopLoss`. A quantity or a price that
-is not a finite number above zero raises an error on the line that makes the order.
+is not an amount above zero raises an error on the line that makes the order.
 
 An order cannot be changed. To move one, return a cancel and then the new order, in that sequence: the cancel releases
 the money that the new order needs.
@@ -202,20 +257,26 @@ top of the folder or in `tests`.
 
 ```python
 import unittest
+from decimal import Decimal
 
 from crossover import Crossover
-from neurotrader.testing import Run, ticker
+from neurotrader.testing import Run, rules, ticker
 
 BTCEUR = ticker("BTC", "EUR")
+RULES = rules(price_tick="0.01", quantity_step="0.00001", notional_min="5")
 
 
 class CrossoverTest(unittest.TestCase):
     def test_it_buys_when_the_averages_cross(self):
-        run = Run(Crossover(), BTCEUR)
-        money = {BTCEUR.quote: 1000.0}
-        self.assertEqual(run.step(100.0, indicators={"fast": 1.0, "slow": 2.0}, holdings=money), [])
-        self.assertEqual(len(run.step(100.0, indicators={"fast": 3.0, "slow": 2.0}, holdings=money)), 1)
+        run = Run(Crossover(), BTCEUR, rules={BTCEUR: RULES})
+        money = {BTCEUR.quote: "1000"}
+        self.assertEqual(run.step("100", indicators={"fast": 1.0, "slow": 2.0}, holdings=money), [])
+        (order,) = run.step("100", indicators={"fast": 3.0, "slow": 2.0}, holdings=money)
+        self.assertEqual(order.quantity, Decimal("9.9"))
 ```
+
+An amount in a test may be text, a `Decimal` or a number. Leave `rules` out to try an instrument whose venue published
+none.
 
 Nothing is executed. The account and the indicators are what the test says they are, at every step.
 
