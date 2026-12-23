@@ -5,18 +5,23 @@
 
 The layouts are the fixed records of the Rust SDK (``src/abi/record.rs``), and that repository records a frame of each
 kind with its values, which the tests here read. Every number is little-endian and every id is the 16 bytes of a UUID.
+
+An amount is 16 bytes: a word that holds the scale (bits 16 to 23) and the sign (bit 31), and then the 96 bits of the
+whole number. They are read here as three numbers, the word, the low 64 bits and the high 32.
 """
 
 from __future__ import annotations
 
 import math
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from datetime import UTC, datetime, timedelta
+from decimal import Decimal
 from functools import cached_property, lru_cache
 from struct import Struct
-from typing import Any
+from typing import Any, TypeAlias
 from uuid import UUID
 
+from ._amounts import MAX_SCALE, build, split
 from .market import Candle
 from .step import Step
 from .trading import (
@@ -33,6 +38,7 @@ from .trading import (
     Order,
     OrderStatus,
     OrderType,
+    Settlement,
     Side,
     StopLimit,
     StopLoss,
@@ -43,16 +49,22 @@ from .trading import (
 )
 
 _HEADER = Struct("<IIII")
-_CANDLE = Struct("<16sqq8dQ24x")
-_HOLDING = Struct("<16sdd16x")
-_ORDER = Struct("<16s16s16s16s6d3qBBBB4xd8x")
-_ACCOUNT = Struct("<7d8dIBBBBdd")
+_AMOUNT = "IQI"
+# The prices of a candle come as floats too, which are skipped: Candle makes them from the exact ones.
+_CANDLE = Struct(f"<16sqq{_AMOUNT * 4}32x4dQ24x")
+_HOLDING = Struct(f"<16s{_AMOUNT * 2}16x")
+_ORDER = Struct(f"<16s16s16s16s{_AMOUNT * 6}3qBBBB4xd16x")
+_ACCOUNT = Struct(f"<{_AMOUNT * 5}4d8dIBBBB16x")
 _LIABILITY = _HOLDING
-_FILL = Struct("<16s16s16s16s3dqB23x")
-_ACTION = Struct("<16s16s16s3dqBBBB4xd16x")
+_FILL = Struct(f"<16s16s16s16s{_AMOUNT * 3}qB23x")
+_ACTION = Struct(f"<16s16s16s{_AMOUNT * 3}qBBBB4xd16x")
+
+_Words: TypeAlias = tuple[int, int, int]
+_SIGN = 1 << 31
+_ABSENT: _Words = (0xFFFF_FFFF, 0, 0)
+_ZERO: _Words = (0, 0, 0)
 
 _NO_ID = bytes(16)
-_NAN = math.nan
 _EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 _MICROSECOND = timedelta(microseconds=1)
 
@@ -97,6 +109,24 @@ def _finite(value: float) -> float | None:
     return value if math.isfinite(value) else None
 
 
+def _read(flags: int, low: int, high: int) -> Decimal:
+    scale = flags >> 16 & 0xFF
+    if flags & ~(_SIGN | 0xFF_0000) or scale > MAX_SCALE:
+        raise FrameError(f"a word that is not the scale and the sign of an amount: {flags:#010x}")
+    whole = high << 64 | low
+    return build(-whole if flags & _SIGN else whole, scale)
+
+
+def _read_all(words: Sequence[int]) -> Iterator[Decimal]:
+    return (_read(*words[at : at + 3]) for at in range(0, len(words), 3))
+
+
+def _write(value: Decimal) -> _Words:
+    whole, scale = split(value)
+    size = abs(whole)
+    return scale << 16 | (_SIGN if whole < 0 else 0), size & 0xFFFF_FFFF_FFFF_FFFF, size >> 64
+
+
 class FrameStep(Step):
     """A step that reads its parts out of the engine's frame, each when it is first asked for."""
 
@@ -127,9 +157,9 @@ class FrameStep(Step):
     def candles(self) -> Mapping[str, Candle]:
         candles = {}
         for at in range(_HEADER.size, self._holdings, _CANDLE.size):
-            ticker, opened, closed, o, h, low, c, volume, quote, taker_base, taker_quote, trades = _CANDLE.unpack_from(
-                self._frame, at
-            )
+            ticker, opened, closed, *words = _CANDLE.unpack_from(self._frame, at)
+            o, h, low, c = _read_all(words[:12])
+            volume, quote, taker_base, taker_quote, trades = words[12:]
             candles[_text(ticker)] = Candle(
                 _time(opened), _time(closed), o, h, low, c, volume, quote, trades, taker_base, taker_quote
             )
@@ -139,8 +169,8 @@ class FrameStep(Step):
     def holdings(self) -> Mapping[str, Holding]:
         holdings = {}
         for at in range(self._holdings, self._orders, _HOLDING.size):
-            asset, free, frozen = _HOLDING.unpack_from(self._frame, at)
-            holdings[_text(asset)] = Holding(free, frozen)
+            asset, *words = _HOLDING.unpack_from(self._frame, at)
+            holdings[_text(asset)] = Holding(*_read_all(words))
         return holdings
 
     @cached_property
@@ -154,13 +184,14 @@ class FrameStep(Step):
     @cached_property
     def account(self) -> Account:
         fields = _ACCOUNT.unpack_from(self._frame, self._account)
-        assets, liabilities, equity, level, call_level, normal_level, liquidation_level = fields[:7]
-        ladder = fields[7:15]
-        count, margin_call, margin_account, liquidated = fields[15:19]
+        assets, liabilities, equity, settled, unsettled = _read_all(fields[:15])
+        level, call_level, normal_level, liquidation_level = fields[15:19]
+        ladder = fields[19:27]
+        count, margin_call, margin_account, liquidated, has_settlement = fields[27:]
         borrowings = {}
         for at in range(self._liabilities, self._indicators, _LIABILITY.size):
-            asset, borrowed, interest = _LIABILITY.unpack_from(self._frame, at)
-            borrowings[_text(asset)] = Liability(borrowed, interest)
+            asset, *words = _LIABILITY.unpack_from(self._frame, at)
+            borrowings[_text(asset)] = Liability(*_read_all(words))
         terms = MarginTerms(ladder[:count], call_level, normal_level, liquidation_level) if margin_account else None
         return Account(
             assets=assets,
@@ -171,6 +202,7 @@ class FrameStep(Step):
             liquidated=bool(liquidated),
             borrowings=borrowings,
             terms=terms,
+            settlement=Settlement(settled, unsettled) if has_settlement else None,
         )
 
     @cached_property
@@ -187,15 +219,16 @@ def _floats(count: int) -> Struct:
 
 def _order(frame: bytes, at: int) -> Order:
     fields: tuple[Any, ...] = _ORDER.unpack_from(frame, at)
-    identity, parent, group, ticker, quantity, trigger, limit, filled, notional, fees = fields[:10]
-    created, updated, expiry, side, kind, status, in_force, leverage = fields[10:]
+    identity, parent, group, ticker = fields[:4]
+    quantity, filled, notional, fees = _read_all((*fields[4:7], *fields[13:22]))
+    created, updated, expiry, side, kind, status, in_force, leverage = fields[22:]
     return Order(
         id=_text(identity),
         parent_id=_optional(parent),
         oco_group=_optional(group),
         ticker=_text(ticker),
         side=_SIDES[side],
-        order_type=_order_type(kind, trigger, limit),
+        order_type=_order_type(kind, fields[7:10], fields[10:13]),
         quantity=quantity,
         status=_STATUSES[status],
         time_in_force=_TIMES_IN_FORCE[in_force] or GoodTillDate(_time(expiry)),
@@ -204,25 +237,24 @@ def _order(frame: bytes, at: int) -> Order:
         filled_quantity=filled,
         filled_notional=notional,
         fees=fees,
-        # Zero is how a frame written before there was leverage reads, and it means none.
         leverage=leverage if leverage >= 1.0 else 1.0,
     )
 
 
-def _order_type(kind: int, trigger: float, limit: float) -> OrderType:
+def _order_type(kind: int, trigger: _Words, limit: _Words) -> OrderType:
     match kind:
         case 0:
             return Market()
         case 1:
-            return Limit(limit)
+            return Limit(_read(*limit))
         case 2:
-            return StopMarket(trigger)
+            return StopMarket(_read(*trigger))
         case 3:
-            return StopLimit(trigger, limit)
+            return StopLimit(_read(*trigger), _read(*limit))
         case 4:
-            return TakeProfit(trigger)
+            return TakeProfit(_read(*trigger))
         case 5:
-            return StopLoss(trigger)
+            return StopLoss(_read(*trigger))
     raise FrameError(f"an order of the unknown type {kind}")
 
 
@@ -234,9 +266,8 @@ def read_fills(frame: bytes) -> tuple[Fill, ...]:
     if len(frame) != _HEADER.size + count * _FILL.size:
         raise FrameError(f"fills of {len(frame)} bytes, where the header says there are {count}")
     fills = []
-    for order, parent, ticker, fee_asset, price, quantity, fee, at, side in _FILL.iter_unpack(
-        memoryview(frame)[_HEADER.size :]
-    ):
+    for order, parent, ticker, fee_asset, *words, at, side in _FILL.iter_unpack(memoryview(frame)[_HEADER.size :]):
+        price, quantity, fee = _read_all(words)
         fills.append(
             Fill(
                 order_id=_text(order),
@@ -271,9 +302,9 @@ def _action(action: Action) -> bytes:
             _NO_ID,
             _NO_ID,
             _bytes(action.ticker),
-            action.quantity,
-            trigger,
-            limit,
+            *_write(action.quantity),
+            *trigger,
+            *limit,
             expiry,
             _SUBMIT,
             _SIDES.index(action.side),
@@ -282,23 +313,23 @@ def _action(action: Action) -> bytes:
             action.leverage,
         )
     kind = _CANCEL if isinstance(action, CancelOrder) else _CLOSE
-    return _ACTION.pack(_bytes(action.order_id), _NO_ID, _NO_ID, 0.0, _NAN, _NAN, 0, kind, 0, 0, 0, 1.0)
+    return _ACTION.pack(_bytes(action.order_id), _NO_ID, _NO_ID, *_ZERO, *_ABSENT, *_ABSENT, 0, kind, 0, 0, 0, 1.0)
 
 
-def _type_fields(order_type: OrderType) -> tuple[int, float, float]:
+def _type_fields(order_type: OrderType) -> tuple[int, _Words, _Words]:
     match order_type:
         case Market():
-            return 0, _NAN, _NAN
+            return 0, _ABSENT, _ABSENT
         case Limit(price):
-            return 1, _NAN, price
+            return 1, _ABSENT, _write(price)
         case StopMarket(stop_price):
-            return 2, stop_price, _NAN
+            return 2, _write(stop_price), _ABSENT
         case StopLimit(stop_price, limit_price):
-            return 3, stop_price, limit_price
+            return 3, _write(stop_price), _write(limit_price)
         case TakeProfit(trigger_price):
-            return 4, trigger_price, _NAN
+            return 4, _write(trigger_price), _ABSENT
         case StopLoss(trigger_price):
-            return 5, trigger_price, _NAN
+            return 5, _write(trigger_price), _ABSENT
 
 
 def _in_force_fields(in_force: TimeInForce | GoodTillDate) -> tuple[int, int]:

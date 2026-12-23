@@ -9,10 +9,15 @@ import math
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime
+from decimal import Decimal
 from enum import StrEnum
 from typing import Any, TypeAlias
 
+from ._amounts import add, from_f64, multiply, positive, read, subtract, write
 from .market import Ticker
+
+_ZERO = Decimal(0)
+_ONE = Decimal(1)
 
 
 class Side(StrEnum):
@@ -31,17 +36,13 @@ class OrderStatus(StrEnum):
     EXPIRED = "expired"
 
 
-def _positive(name: str, value: float) -> float:
-    """A finite positive number, or an error on the author's own line.
-
-    The engine refuses the same values, but there the message arrives in a log, one step later. ``float`` is applied so
-    that a NumPy scalar is accepted and leaves as a plain number.
-    """
+def _leverage(value: float) -> float:
+    """A leverage is a ratio and not an amount, so it is a float. A NumPy number leaves as a plain one."""
     if isinstance(value, (bool, str)):
-        raise TypeError(f"{name} must be a number, not {value!r}")
+        raise TypeError(f"leverage must be a number, not {value!r}")
     number = float(value)
-    if not math.isfinite(number) or number <= 0.0:
-        raise ValueError(f"{name} must be a finite number above zero, not {number}")
+    if not math.isfinite(number) or number < 1.0:
+        raise ValueError(f"leverage must be a finite number of at least 1, not {number}")
     return number
 
 
@@ -57,67 +58,67 @@ class Market:
 class Limit:
     """Trades at ``price`` or better."""
 
-    price: float
+    price: Decimal
 
     def __post_init__(self) -> None:
-        object.__setattr__(self, "price", _positive("price", self.price))
+        object.__setattr__(self, "price", positive("price", self.price))
 
     def to_wire(self) -> dict[str, Any]:
-        return {"type": "limit", "price": self.price}
+        return {"type": "limit", "price": write(self.price)}
 
 
 @dataclass(frozen=True, slots=True)
 class StopMarket:
     """Becomes a market order once the price reaches ``stop_price``."""
 
-    stop_price: float
+    stop_price: Decimal
 
     def __post_init__(self) -> None:
-        object.__setattr__(self, "stop_price", _positive("stop_price", self.stop_price))
+        object.__setattr__(self, "stop_price", positive("stop_price", self.stop_price))
 
     def to_wire(self) -> dict[str, Any]:
-        return {"type": "stop_market", "stop_price": self.stop_price}
+        return {"type": "stop_market", "stop_price": write(self.stop_price)}
 
 
 @dataclass(frozen=True, slots=True)
 class StopLimit:
     """Becomes a limit order at ``limit_price`` once the price reaches ``stop_price``."""
 
-    stop_price: float
-    limit_price: float
+    stop_price: Decimal
+    limit_price: Decimal
 
     def __post_init__(self) -> None:
-        object.__setattr__(self, "stop_price", _positive("stop_price", self.stop_price))
-        object.__setattr__(self, "limit_price", _positive("limit_price", self.limit_price))
+        object.__setattr__(self, "stop_price", positive("stop_price", self.stop_price))
+        object.__setattr__(self, "limit_price", positive("limit_price", self.limit_price))
 
     def to_wire(self) -> dict[str, Any]:
-        return {"type": "stop_limit", "stop_price": self.stop_price, "limit_price": self.limit_price}
+        return {"type": "stop_limit", "stop_price": write(self.stop_price), "limit_price": write(self.limit_price)}
 
 
 @dataclass(frozen=True, slots=True)
 class TakeProfit:
     """Closes a position at a gain once the price reaches ``trigger_price``."""
 
-    trigger_price: float
+    trigger_price: Decimal
 
     def __post_init__(self) -> None:
-        object.__setattr__(self, "trigger_price", _positive("trigger_price", self.trigger_price))
+        object.__setattr__(self, "trigger_price", positive("trigger_price", self.trigger_price))
 
     def to_wire(self) -> dict[str, Any]:
-        return {"type": "take_profit", "trigger_price": self.trigger_price}
+        return {"type": "take_profit", "trigger_price": write(self.trigger_price)}
 
 
 @dataclass(frozen=True, slots=True)
 class StopLoss:
     """Closes a position at a loss once the price reaches ``trigger_price``."""
 
-    trigger_price: float
+    trigger_price: Decimal
 
     def __post_init__(self) -> None:
-        object.__setattr__(self, "trigger_price", _positive("trigger_price", self.trigger_price))
+        object.__setattr__(self, "trigger_price", positive("trigger_price", self.trigger_price))
 
     def to_wire(self) -> dict[str, Any]:
-        return {"type": "stop_loss", "trigger_price": self.trigger_price}
+        return {"type": "stop_loss", "trigger_price": write(self.trigger_price)}
 
 
 OrderType: TypeAlias = Market | Limit | StopMarket | StopLimit | TakeProfit | StopLoss
@@ -159,7 +160,7 @@ class GoodTillDate:
 
 
 def _order_type(wire: Mapping[str, Any]) -> OrderType:
-    fields = {key: value for key, value in wire.items() if key != "type"}
+    fields = {key: read(value) for key, value in wire.items() if key != "type"}
     return _ORDER_TYPES[wire["type"]](**fields)
 
 
@@ -173,7 +174,8 @@ def _time_in_force(wire: Mapping[str, Any]) -> TimeInForce | GoodTillDate:
 class Order:
     """An order the algorithm has outstanding, as the broker reports it.
 
-    ``filled_quantity``, ``filled_notional`` and ``fees`` are the sums of its executions so far.
+    ``filled_quantity``, ``filled_notional`` and ``fees`` are the exact sums of its executions so far. The order is
+    filled once ``filled_quantity`` is ``quantity``.
     """
 
     id: str
@@ -182,15 +184,26 @@ class Order:
     ticker: str
     side: Side
     order_type: OrderType
-    quantity: float
+    quantity: Decimal
     status: OrderStatus
     time_in_force: TimeInForce | GoodTillDate
     created_at: datetime
     updated_at: datetime
-    filled_quantity: float
-    filled_notional: float
-    fees: float
+    filled_quantity: Decimal
+    filled_notional: Decimal
+    fees: Decimal
     leverage: float
+
+    @property
+    def remaining_quantity(self) -> Decimal:
+        """What has not traded yet."""
+        return max(subtract(self.quantity, self.filled_quantity), _ZERO)
+
+    @property
+    def average_fill_price(self) -> float | None:
+        """The mean price of the executions, or ``None`` before the first. A mean need not lie on a tick, so it is a
+        float."""
+        return float(self.filled_notional) / float(self.filled_quantity) if self.filled_quantity else None
 
     @classmethod
     def from_wire(cls, wire: Mapping[str, Any]) -> Order:
@@ -202,15 +215,15 @@ class Order:
             ticker=wire["ticker"],
             side=Side(wire["side"]),
             order_type=_order_type(wire["order_type"]),
-            quantity=wire["quantity"],
+            quantity=read(wire["quantity"]),
             status=OrderStatus(wire["status"]),
             time_in_force=_time_in_force(wire["time_in_force"]),
             created_at=datetime.fromisoformat(wire["created_at"]),
             updated_at=datetime.fromisoformat(wire["updated_at"]),
-            filled_quantity=filled["quantity"],
-            filled_notional=filled["notional"],
-            fees=filled["fees"],
-            leverage=wire.get("leverage", 1.0),
+            filled_quantity=read(filled["quantity"]),
+            filled_notional=read(filled["notional"]),
+            fees=read(filled["fees"]),
+            leverage=wire["leverage"],
         )
 
 
@@ -226,11 +239,16 @@ class Fill:
     parent_id: str | None
     ticker: str
     side: Side
-    price: float
-    quantity: float
-    fee: float
+    price: Decimal
+    quantity: Decimal
+    fee: Decimal
     fee_asset: str
     timestamp: datetime
+
+    @property
+    def notional(self) -> Decimal:
+        """The exact price times quantity."""
+        return multiply(self.price, self.quantity)
 
     @classmethod
     def from_wire(cls, wire: Mapping[str, Any]) -> Fill:
@@ -239,9 +257,9 @@ class Fill:
             parent_id=wire.get("parent_id"),
             ticker=wire["ticker"],
             side=Side(wire["side"]),
-            price=wire["price"],
-            quantity=wire["quantity"],
-            fee=wire["fee"],
+            price=read(wire["price"]),
+            quantity=read(wire["quantity"]),
+            fee=read(wire["fee"]),
             fee_asset=wire["fee_asset"],
             timestamp=datetime.fromisoformat(wire["timestamp"]),
         )
@@ -254,28 +272,31 @@ class Holding:
     ``frozen`` is held by the broker against orders that rest in the book. Only ``free`` can be spent.
     """
 
-    free: float = 0.0
-    frozen: float = 0.0
+    free: Decimal = _ZERO
+    frozen: Decimal = _ZERO
 
     @property
-    def total(self) -> float:
-        return self.free + self.frozen
+    def total(self) -> Decimal:
+        return add(self.free, self.frozen)
 
     @classmethod
     def from_wire(cls, wire: Mapping[str, Any]) -> Holding:
-        return cls(free=wire["free"], frozen=wire["frozen"])
+        return cls(free=read(wire["free"]), frozen=read(wire["frozen"]))
 
 
 @dataclass(frozen=True, slots=True)
 class Liability:
     """What is owed in one asset."""
 
-    borrowed: float
-    interest: float
+    borrowed: Decimal
+    interest: Decimal
 
     @property
-    def total(self) -> float:
-        return self.borrowed + self.interest
+    def total(self) -> Decimal:
+        return add(self.borrowed, self.interest)
+
+
+_NOTHING_OWED = Liability(_ZERO, _ZERO)
 
 
 @dataclass(frozen=True, slots=True)
@@ -287,35 +308,67 @@ class MarginTerms:
     normal_level: float
     liquidation_level: float
 
+    def offers(self, leverage: float) -> bool:
+        """Whether an order may ask for ``leverage``. It may always ask for 1, which borrows nothing."""
+        return leverage == 1.0 or leverage in self.leverage_levels
+
+
+@dataclass(frozen=True, slots=True)
+class Settlement:
+    """The cash of an account whose sales settle later, as the cash account of a stock broker does.
+
+    Only ``settled`` can be spent. ``unsettled`` is what sales brought in and has not settled yet.
+    """
+
+    settled: Decimal
+    unsettled: Decimal
+
 
 @dataclass(frozen=True, slots=True)
 class Account:
     """The account beyond its balances, valued in the primary quote asset of the run.
 
-    ``margin_level`` is ``None`` while nothing is owed, and ``terms`` is ``None`` on a spot account.
+    ``margin_level`` is ``None`` while nothing is owed, and ``terms`` is ``None`` on a spot account. ``settlement`` is
+    ``None`` where trades settle at once, as they do in crypto and in a simulation.
     """
 
-    assets: float
-    liabilities: float
-    equity: float
+    assets: Decimal
+    liabilities: Decimal
+    equity: Decimal
     margin_level: float | None
     margin_call: bool
     liquidated: bool
     borrowings: Mapping[str, Liability]
     terms: MarginTerms | None
+    settlement: Settlement | None = None
+
+    def liability(self, asset: str) -> Liability:
+        """What is owed in one asset. An asset in which nothing is owed is a zero."""
+        return self.borrowings.get(asset, _NOTHING_OWED)
+
+    def borrowing_capacity(self, leverage: float) -> Decimal:
+        """How much more the account can borrow with an order at ``leverage``, in the primary quote asset of the run.
+
+        A loan is accepted while the liabilities stay within ``equity * (leverage - 1)``. Zero on a spot account, for a
+        leverage that is not on offer, and while equity is not above zero.
+        """
+        if self.terms is None or not self.terms.offers(leverage) or leverage <= 1.0 or self.equity <= 0:
+            return _ZERO
+        bound = multiply(self.equity, subtract(from_f64(leverage), _ONE))
+        return max(subtract(bound, self.liabilities), _ZERO)
 
     @classmethod
     def from_wire(cls, wire: Mapping[str, Any]) -> Account:
-        terms = wire.get("terms")
+        terms, settlement = wire.get("terms"), wire.get("settlement")
         return cls(
-            assets=wire["assets"],
-            liabilities=wire["liabilities"],
-            equity=wire["equity"],
+            assets=read(wire["assets"]),
+            liabilities=read(wire["liabilities"]),
+            equity=read(wire["equity"]),
             margin_level=wire.get("margin_level"),
             margin_call=wire["margin_call"],
             liquidated=wire["liquidated"],
             borrowings={
-                asset: Liability(borrowed=owed["borrowed"], interest=owed["interest"])
+                asset: Liability(borrowed=read(owed["borrowed"]), interest=read(owed["interest"]))
                 for asset, owed in wire["borrowings"].items()
             },
             terms=None
@@ -326,6 +379,9 @@ class Account:
                 normal_level=terms["normal_level"],
                 liquidation_level=terms["liquidation_level"],
             ),
+            settlement=None
+            if settlement is None
+            else Settlement(settled=read(settlement["settled"]), unsettled=read(settlement["unsettled"])),
         )
 
 
@@ -338,19 +394,16 @@ class SubmitOrder:
 
     ticker: str
     side: Side
-    quantity: float
+    quantity: Decimal
     order_type: OrderType = Market()
     time_in_force: TimeInForce | GoodTillDate = TimeInForce.GOOD_TILL_CANCELED
     leverage: float = 1.0
 
     def __post_init__(self) -> None:
-        object.__setattr__(self, "quantity", _positive("quantity", self.quantity))
-        leverage = _positive("leverage", self.leverage)
-        if leverage < 1.0:
-            raise ValueError(f"leverage must be at least 1, not {leverage}")
-        object.__setattr__(self, "leverage", leverage)
+        object.__setattr__(self, "quantity", positive("quantity", self.quantity))
+        object.__setattr__(self, "leverage", _leverage(self.leverage))
         if not isinstance(self.order_type, OrderType):
-            raise TypeError(f"order_type must be an order type such as Limit(100.0), not {self.order_type!r}")
+            raise TypeError(f"order_type must be an order type such as Limit(price), not {self.order_type!r}")
         if not isinstance(self.time_in_force, (TimeInForce, GoodTillDate)):
             raise TypeError(f"time_in_force must be a TimeInForce or a GoodTillDate, not {self.time_in_force!r}")
 
@@ -361,7 +414,7 @@ class SubmitOrder:
                 "ticker": self.ticker,
                 "side": self.side.value,
                 "order_type": self.order_type.to_wire(),
-                "quantity": self.quantity,
+                "quantity": write(self.quantity),
                 "time_in_force": self.time_in_force.to_wire(),
                 "leverage": self.leverage,
             },
@@ -395,26 +448,29 @@ order: the broker works through the list from the front, and the cancel releases
 
 def buy(
     ticker: Ticker | str,
-    quantity: float,
+    quantity: Decimal | int,
     order_type: OrderType = Market(),
     *,
     time_in_force: TimeInForce | GoodTillDate = TimeInForce.GOOD_TILL_CANCELED,
     leverage: float = 1.0,
 ) -> SubmitOrder:
-    """An order to buy ``quantity`` units of the ticker's base asset, at market unless ``order_type`` says otherwise."""
-    return SubmitOrder(_id(ticker), Side.BUY, quantity, order_type, time_in_force, leverage)
+    """An order to buy ``quantity`` units of the ticker's base asset, at market unless ``order_type`` says otherwise.
+
+    The rules of the instrument give the quantity: ``self.rules(ticker).affordable(cash, price)``.
+    """
+    return SubmitOrder(_id(ticker), Side.BUY, positive("quantity", quantity), order_type, time_in_force, leverage)
 
 
 def sell(
     ticker: Ticker | str,
-    quantity: float,
+    quantity: Decimal | int,
     order_type: OrderType = Market(),
     *,
     time_in_force: TimeInForce | GoodTillDate = TimeInForce.GOOD_TILL_CANCELED,
     leverage: float = 1.0,
 ) -> SubmitOrder:
     """The same as :func:`buy`, for an order that sells."""
-    return SubmitOrder(_id(ticker), Side.SELL, quantity, order_type, time_in_force, leverage)
+    return SubmitOrder(_id(ticker), Side.SELL, positive("quantity", quantity), order_type, time_in_force, leverage)
 
 
 def cancel(order: Order | str) -> CancelOrder:

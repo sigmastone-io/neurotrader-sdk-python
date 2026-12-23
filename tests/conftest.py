@@ -5,8 +5,10 @@
 
 from __future__ import annotations
 
+import decimal
 import itertools
 import json
+from collections.abc import Iterator
 from typing import Any
 
 import pytest
@@ -25,7 +27,15 @@ BTCEUR: dict[str, Any] = {
 }
 
 
-def candle(close: float) -> dict[str, Any]:
+@pytest.fixture(autouse=True)
+def no_decimal_of_a_float() -> Iterator[None]:
+    """Makes ``Decimal(x)`` of a float an error, and so an amount that was ever a float without its shortest form."""
+    with decimal.localcontext() as context:
+        context.traps[decimal.FloatOperation] = True
+        yield
+
+
+def candle(close: str) -> dict[str, Any]:
     return {
         "open_time": "2026-10-09T14:00:00Z",
         "close_time": "2026-10-09T14:59:59.999Z",
@@ -41,22 +51,23 @@ def candle(close: float) -> dict[str, Any]:
     }
 
 
-def step(seq: int, close: float | None = 100.0, **changes: Any) -> dict[str, Any]:
+def step(seq: int, close: str | None = "100.00", **changes: Any) -> dict[str, Any]:
     return {
         "seq": seq,
         "candles": {} if close is None else {BTCEUR["id"]: candle(close)},
-        "holdings": {EUR: {"free": 1000.0, "frozen": 0.0}},
+        "holdings": {EUR: {"free": "1000.00", "frozen": "0"}},
         "open_orders": [],
         "fills": [],
         "account": {
-            "assets": 1000.0,
-            "liabilities": 0.0,
-            "equity": 1000.0,
+            "assets": "1000.00",
+            "liabilities": "0",
+            "equity": "1000.00",
             "margin_level": None,
             "margin_call": False,
             "liquidated": False,
             "borrowings": {},
             "terms": None,
+            "settlement": None,
         },
         **changes,
     }
@@ -86,10 +97,10 @@ class Engine:
         error: dict[str, Any] = self.send(method, session, **params)["error"]
         return error
 
-    def open(self, session: str = "s", seed: int = 1) -> Any:
-        result = self.call("initialize", session, protocol=[1], seed=seed, engine={"version": "test"})
+    def open(self, session: str = "s", seed: int = 1, rules: Any = None) -> Any:
+        result = self.call("initialize", session, protocol=[2], seed=seed, engine={"version": "test"})
         self.call("validate", session, tickers=[BTCEUR])
-        self.call("setup", session, tickers=[BTCEUR])
+        self.call("setup", session, tickers=[BTCEUR], rules=rules or {})
         return result
 
 

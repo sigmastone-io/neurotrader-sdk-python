@@ -7,13 +7,18 @@ The rule is simple on purpose, because the file is here to show the parts of an 
 """
 
 from collections.abc import Sequence
+from dataclasses import replace
+from decimal import Decimal
 from typing import Annotated
 
 import neurotrader as nt
 
-# An order is sized from the close it was decided on and trades at the next open. This much of the money is left over,
-# because a purchase that the account cannot pay in full is rejected.
-MARGIN = 0.01
+# An order is sized from the close it was decided on and trades at the next open. This much of the money is spent and
+# the rest is left over, because a purchase that the account cannot pay in full is rejected.
+COMMITTED = Decimal("0.99")
+
+# Neurotrader holds an amount to eight decimal places where the venue of an instrument published no step.
+SMALLEST_STEP = Decimal("0.00000001")
 
 
 class Trend(nt.Algorithm):
@@ -35,13 +40,16 @@ class Trend(nt.Algorithm):
 
     def setup(self, tickers: Sequence[nt.Ticker]) -> None:
         self.ticker = tickers[0]
+        # The step an order is sized with where the venue published none.
+        rules = self.rules(self.ticker)
+        self.sizes = rules if rules.quantity_step else replace(rules, quantity_step=SMALLEST_STEP)
 
     def step(self, step: nt.Step) -> list[nt.Action]:
         candle, average = step.candle(self.ticker), step.indicator("trend")
         if candle is None or average is None:
             return []
 
-        before, self.above = self.above, candle.close > average
+        before, self.above = self.above, candle.close_f64 > average
         if before is None or before == self.above:
             return []
         # An order that still works at the broker has the money already.
@@ -49,10 +57,13 @@ class Trend(nt.Algorithm):
             return []
 
         if self.above:
-            quantity = step.holding(self.ticker.quote).free * (1 - MARGIN) / candle.close
-            return [nt.buy(self.ticker, quantity)] if quantity > 0 else []
+            cash = step.holding(self.ticker.quote).free
+            quantity = self.sizes.affordable(cash * COMMITTED, candle.close)
+            return [nt.buy(self.ticker, quantity)] if quantity else []
         held = step.holding(self.ticker.base).free
-        return [nt.sell(self.ticker, held)] if held > 0 else []
+        quantity = self.sizes.sellable(held, candle.close)
+        # None is dust: less than the venue takes in one order.
+        return [nt.sell(self.ticker, quantity)] if quantity else []
 
     # What a paused run has to remember. The indicators and the open orders are kept for you.
 

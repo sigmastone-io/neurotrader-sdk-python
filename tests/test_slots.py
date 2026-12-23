@@ -120,7 +120,7 @@ def test_a_remote_program_refuses_as_well() -> None:
         slots = (nt.Slot("traded", base="stock"),)
 
     engine = Engine(Shares)
-    engine.call("initialize", protocol=[1], seed=1, engine={"version": "test"})
+    engine.call("initialize", protocol=[2], seed=1, engine={"version": "test"})
     refused = engine.error("validate", tickers=[{**BTCEUR, "base_class": "crypto", "quote_class": "fiat"}])
     assert refused["message"] == "Shares takes a share as its traded instrument; BTCEUR is a crypto asset."
     # An engine from before the classes were sent.

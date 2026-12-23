@@ -33,23 +33,23 @@ def request(method: str, params: dict[str, Any], number: int | None = 1) -> str:
 
 def crossing() -> list[tuple[str, dict[str, Any]]]:
     """A run in which the fast average crosses the slow one upwards, then downwards."""
-    holding = {BTC: {"free": 2.0, "frozen": 0.0}}
+    holding = {BTC: {"free": "2.05", "frozen": "0"}}
     return [
-        ("initialize", {"protocol": [1], "seed": 1}),
+        ("initialize", {"protocol": [2], "seed": 1}),
         ("validate", {"tickers": [BTCEUR]}),
-        ("setup", {"tickers": [BTCEUR]}),
+        ("setup", {"tickers": [BTCEUR], "rules": {BTCEUR["id"]: {"quantity_step": "0.1"}}}),
         ("step", step(1, indicators={"fast": None, "slow": None})),
         ("step", step(2, indicators={"fast": 1.0, "slow": 2.0})),
-        ("step", step(3, 10.0, indicators={"fast": 3.0, "slow": 2.0})),
-        ("step", step(4, 10.0, indicators={"fast": 1.0, "slow": 2.0}, holdings=holding)),
+        ("step", step(3, "7.0", indicators={"fast": 3.0, "slow": 2.0})),
+        ("step", step(4, "10.0", indicators={"fast": 1.0, "slow": 2.0}, holdings=holding)),
     ]
 
 
 def check(results: list[dict[str, Any]]) -> None:
     warming, level, up, down = (result["actions"] for result in results[3:])
     assert warming == level == []
-    assert (up[0]["order"]["side"], up[0]["order"]["quantity"]) == ("buy", pytest.approx(1000.0 * 0.99 / 10.0))
-    assert (down[0]["order"]["side"], down[0]["order"]["quantity"]) == ("sell", 2.0)
+    assert (up[0]["order"]["side"], up[0]["order"]["quantity"]) == ("buy", "141.4")
+    assert (down[0]["order"]["side"], down[0]["order"]["quantity"]) == ("sell", "2.0")
 
 
 def open_http(server: nt.Server) -> http.client.HTTPConnection:
@@ -71,7 +71,7 @@ def test_a_run_over_http_keeps_one_connection() -> None:
             results.append(json.loads(response.read())["result"])
         check(results)
         assert len(sockets) == 1
-        assert results[5]["log"][0]["message"] == "the averages crossed at 10.0"
+        assert results[5]["log"][0]["message"] == "the averages crossed at 7.0"
 
         connection.request("POST", "/", request("terminate", {}, None), JSON)
         assert connection.getresponse().read() == b""

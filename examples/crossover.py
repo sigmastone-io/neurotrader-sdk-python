@@ -12,13 +12,18 @@ from __future__ import annotations
 
 import argparse
 from collections.abc import Sequence
+from dataclasses import replace
+from decimal import Decimal
 from typing import Annotated
 
 import neurotrader as nt
 
-# An order is sized from the close it was decided on and trades at the next open. This much of the money is left over,
-# because a purchase that the account cannot pay in full is rejected.
-MARGIN = 0.01
+# An order is sized from the close it was decided on and trades at the next open. This much of the money is spent and
+# the rest is left over, because a purchase that the account cannot pay in full is rejected.
+COMMITTED = Decimal("0.99")
+
+# Neurotrader holds an amount to eight decimal places where the venue of an instrument published no step.
+SMALLEST_STEP = Decimal("0.00000001")
 
 
 class Crossover(nt.Algorithm):
@@ -47,6 +52,9 @@ class Crossover(nt.Algorithm):
 
     def setup(self, tickers: Sequence[nt.Ticker]) -> None:
         self.ticker = tickers[0]
+        # The step an order is sized with where the venue published none.
+        rules = self.rules(self.ticker)
+        self.sizes = rules if rules.quantity_step else replace(rules, quantity_step=SMALLEST_STEP)
 
     def step(self, step: nt.Step) -> list[nt.Action]:
         candle = step.candle(self.ticker)
@@ -59,12 +67,13 @@ class Crossover(nt.Algorithm):
             return []
 
         if self.above:
-            quantity = step.holding(self.ticker.quote).free * (1 - MARGIN) / candle.close
+            quantity = self.sizes.affordable(step.holding(self.ticker.quote).free * COMMITTED, candle.close)
             order = nt.buy
         else:
-            quantity = step.holding(self.ticker.base).free
+            quantity = self.sizes.sellable(step.holding(self.ticker.base).free, candle.close)
             order = nt.sell
-        if quantity <= 0:
+        # None is an order too small for the venue.
+        if quantity is None:
             return []
         self.log.info("the averages crossed at %s", candle.close)
         return [order(self.ticker, quantity)]
