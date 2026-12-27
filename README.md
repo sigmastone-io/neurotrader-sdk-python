@@ -2,6 +2,10 @@
 
 Write trading algorithms for Neurotrader in Python.
 
+Neurotrader is a desktop application that tests trading algorithms on historical market data and runs them on a live
+market. This package is its SDK for Python. It is for authors of algorithms, and it works together with an installed
+Neurotrader, which runs the algorithm.
+
 You write a class. Neurotrader gives it candles, the state of its account and the values of its indicators, and it
 answers with orders. Neurotrader does everything else: it simulates or places the orders, counts the fees, computes the
 indicators and records the run. The same class works in a simulation and in a live run.
@@ -289,11 +293,46 @@ from a web page. Pass another `host` to `serve` only in a network you trust.
 
 ```
 python -m venv .venv
-pip install -e . --group dev
-pytest
-mypy
-ruff check . && ruff format --check .
+.venv/bin/python -m pip install --upgrade pip
+.venv/bin/python -m pip install -e . --group dev
+.venv/bin/python -m pytest
+.venv/bin/python -m mypy
+.venv/bin/python -m ruff check .
+.venv/bin/python -m ruff format --check .
 ```
+
+On Windows, the interpreter of the environment is `.venv\Scripts\python`. The option `--group` needs pip 25.1 or
+later, which is why pip is upgraded first.
+
+## Related repositories
+
+The package is one of three SDKs for Neurotrader algorithms.
+[neurotrader-sdk](https://github.com/sigmastone-io/neurotrader-sdk) is the SDK for Rust, and it defines the binary
+records that all three read and write. The files in `tests/frames/` are copies of its recorded payloads.
+[neurotrader-sdk-cpp](https://github.com/sigmastone-io/neurotrader-sdk-cpp) is the SDK for C++. An algorithm in Python
+needs no skeleton project. `examples/trend` in this repository is a complete plugin with a test, and it is the project
+that Neurotrader starts a new algorithm in Python from.
+
+## Documentation and help
+
+The documentation of Neurotrader is at <https://docs.neurotrader.sigmastone.io>. Two of its pages are about this
+package. [Algorithms in Python](https://docs.neurotrader.sigmastone.io/developer/python-algorithms/) describes an
+algorithm in Python in full, and
+[Remote algorithms](https://docs.neurotrader.sigmastone.io/developer/remote-algorithms/) describes the protocol
+between Neurotrader and a program that serves an algorithm.
+[Plugin upload](https://docs.neurotrader.sigmastone.io/guides/plugin-upload/) shows how a plugin is added to the
+application.
+
+If you find a defect in the package or a gap in this documentation, open an issue at
+<https://github.com/sigmastone-io/neurotrader-sdk-python/issues>. A question about the application itself goes to
+support@sigmastone.io. Do not report a security problem in an issue, because an issue is public.
+[SECURITY.md](SECURITY.md) describes how to report one in private.
+
+## Contributing
+
+[CONTRIBUTING.md](CONTRIBUTING.md) says how to propose a change, which rules a change follows and what belongs in the
+package. At present we take proposals as issues, and we do not yet merge pull requests from outside Sigmastone.
+Everyone who takes part is expected to follow the [code of conduct](CODE_OF_CONDUCT.md).
 
 ## Licence
 
