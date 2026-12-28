@@ -11,10 +11,12 @@ answers with orders. Neurotrader does everything else: it simulates or places th
 indicators and records the run. The same class works in a simulation and in a live run.
 
 ```
-pip install neurotrader
+pip install "neurotrader @ git+https://github.com/sigmastone-io/neurotrader-sdk-python@v0.1.0-beta.6"
 ```
 
-The package needs Python 3.11 or later and nothing else.
+The command installs the package from this repository, because the package is not on PyPI yet. The package needs Python
+3.11 or later and nothing else. The section [Versions](#versions) says which release of the package belongs to your
+Neurotrader.
 
 ## A first algorithm
 
@@ -215,7 +217,7 @@ pause keeps its position.
 Every step is a message between two programs. The WebSocket transport costs less for each of them:
 
 ```
-pip install neurotrader[websocket]
+pip install "neurotrader[websocket] @ git+https://github.com/sigmastone-io/neurotrader-sdk-python@v0.1.0-beta.6"
 ```
 
 ```python
@@ -288,6 +290,39 @@ Nothing is executed. The account and the indicators are what the test says they 
 
 Nothing checks who calls your program. It therefore listens only on your own computer, and refuses requests that come
 from a web page. Pass another `host` to `serve` only in a network you trust.
+
+## Versions
+
+A release of the package has the version of the release of Neurotrader that it is made for. The package 0.1.0-beta.6 is
+made for Neurotrader 0.1.0-beta.6. Each release is a tag of this repository, such as `v0.1.0-beta.6`. Some Python
+tools write the same version as `0.1.0b6`.
+
+**A plugin does not have to be built again for another release of Neurotrader.** A plugin in Python is a set of source
+files. Neurotrader brings its own copy of this package and runs your files with that copy, so the two always fit. A
+release may still change what your files are written against, for example the name of a method. After you update
+Neurotrader, install the release of the package that is made for it, run the tests of your project and correct what the
+changelog lists under "Breaking".
+
+**A program of your own uses the copy that you installed.** Neurotrader and the program speak a protocol that has its own
+version, which is 2 in this release. Neurotrader names the versions it speaks when it opens a session, and the program
+refuses a session that offers none of its own.
+
+The package may be released again before the next release of Neurotrader. Its version then gets a suffix, as in
+`0.1.0-beta.6.post1`, and it still belongs to Neurotrader 0.1.0-beta.6. Such a release corrects a mistake and never
+changes the plugin interface, the protocol or the result of a calculation.
+
+### The version of the plugin interface
+
+Neurotrader and a plugin exchange binary records. The layout of the records has a version of its own, which is 3 in this
+release. The [Rust SDK](https://github.com/sigmastone-io/neurotrader-sdk#versions) defines it and says when it changes. A
+new version is a breaking change, and it is made only together with a release of Neurotrader. You meet this number only
+if a copy of Neurotrader is damaged or was put together by hand, because Neurotrader brings the package that it needs.
+
+### What may change before version 1.0
+
+Until version 1.0, every release may change what an algorithm is written against. [CHANGELOG.md](CHANGELOG.md) lists what
+changed in each release, with the changes that can break your code under the heading "Breaking". Compatibility between
+releases begins with version 1.0.
 
 ## Development
 

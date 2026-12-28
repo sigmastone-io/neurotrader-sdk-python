@@ -79,6 +79,15 @@ SDK, [neurotrader-sdk](https://github.com/sigmastone-io/neurotrader-sdk). The fi
 are never edited here. A change to a record starts in the Rust SDK, and the files are then copied
 again. The same holds for `tests/frames/rules.json`, which a script of the Rust SDK writes.
 
+## Versions and the changelog
+
+The README describes what a version of the package means, in the section
+[Versions](README.md#versions). The version is `__version__` in `src/neurotrader/__init__.py`. The
+first change after a release raises it to the version of the next release of Neurotrader.
+
+A change that an author of an algorithm can notice has a line in [CHANGELOG.md](CHANGELOG.md), in
+the same commit. A change that can break an algorithm is listed there under "Breaking".
+
 ## Code style
 
 The sources are formatted by ruff, with lines of up to 120 columns, and they pass mypy in its
