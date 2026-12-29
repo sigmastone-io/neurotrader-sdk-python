@@ -6,6 +6,15 @@ the README explains the versions.
 
 The changes under "Breaking" can stop your code from working or change what it does.
 
+## 0.1.0-beta.6.post1
+
+This is the first release of the package on PyPI. It belongs to Neurotrader 0.1.0-beta.6, and its code is the code of
+0.1.0-beta.6.
+
+### Changed
+
+- The package is installed with `pip install neurotrader==0.1.0b6.post1`, and no longer from the repository.
+
 ## 0.1.0-beta.6
 
 This is the first release of the package that has a tag. The changes are those since the package that came with

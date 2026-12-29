@@ -11,12 +11,12 @@ answers with orders. Neurotrader does everything else: it simulates or places th
 indicators and records the run. The same class works in a simulation and in a live run.
 
 ```
-pip install "neurotrader @ git+https://github.com/sigmastone-io/neurotrader-sdk-python@v0.1.0-beta.6"
+pip install neurotrader==0.1.0b6.post1
 ```
 
-The command installs the package from this repository, because the package is not on PyPI yet. The package needs Python
-3.11 or later and nothing else. The section [Versions](#versions) says which release of the package belongs to your
-Neurotrader.
+The package needs Python 3.11 or later and nothing else. This release is made for Neurotrader 0.1.0-beta.6. If you have
+another release of Neurotrader, install the release of the package that has the same version. The section
+[Versions](#versions) explains how the two belong together.
 
 ## A first algorithm
 
@@ -217,7 +217,7 @@ pause keeps its position.
 Every step is a message between two programs. The WebSocket transport costs less for each of them:
 
 ```
-pip install "neurotrader[websocket] @ git+https://github.com/sigmastone-io/neurotrader-sdk-python@v0.1.0-beta.6"
+pip install "neurotrader[websocket]==0.1.0b6.post1"
 ```
 
 ```python
@@ -294,8 +294,9 @@ from a web page. Pass another `host` to `serve` only in a network you trust.
 ## Versions
 
 A release of the package has the version of the release of Neurotrader that it is made for. The package 0.1.0-beta.6 is
-made for Neurotrader 0.1.0-beta.6. Each release is a tag of this repository, such as `v0.1.0-beta.6`. Some Python
-tools write the same version as `0.1.0b6`.
+made for Neurotrader 0.1.0-beta.6. Each release is a tag of this repository, such as `v0.1.0-beta.6`. PyPI and pip
+write the same version in a shorter form, `0.1.0b6`. The first release on
+[PyPI](https://pypi.org/project/neurotrader/) is `0.1.0b6.post1`.
 
 **A plugin does not have to be built again for another release of Neurotrader.** A plugin in Python is a set of source
 files. Neurotrader brings its own copy of this package and runs your files with that copy, so the two always fit. A
@@ -320,7 +321,7 @@ if a copy of Neurotrader is damaged or was put together by hand, because Neurotr
 
 ### What may change before version 1.0
 
-Until version 1.0, every release may change what an algorithm is written against. [CHANGELOG.md](CHANGELOG.md) lists what
+Until version 1.0, every release may change what an algorithm is written against. [CHANGELOG.md](https://github.com/sigmastone-io/neurotrader-sdk-python/blob/dev/CHANGELOG.md) lists what
 changed in each release, with the changes that can break your code under the heading "Breaking". Compatibility between
 releases begins with version 1.0.
 
@@ -361,15 +362,15 @@ application.
 If you find a defect in the package or a gap in this documentation, open an issue at
 <https://github.com/sigmastone-io/neurotrader-sdk-python/issues>. A question about the application itself goes to
 support@sigmastone.io. Do not report a security problem in an issue, because an issue is public.
-[SECURITY.md](SECURITY.md) describes how to report one in private.
+[SECURITY.md](https://github.com/sigmastone-io/neurotrader-sdk-python/blob/dev/SECURITY.md) describes how to report one in private.
 
 ## Contributing
 
-[CONTRIBUTING.md](CONTRIBUTING.md) says how to propose a change, which rules a change follows and what belongs in the
+[CONTRIBUTING.md](https://github.com/sigmastone-io/neurotrader-sdk-python/blob/dev/CONTRIBUTING.md) says how to propose a change, which rules a change follows and what belongs in the
 package. At present we take proposals as issues, and we do not yet merge pull requests from outside Sigmastone.
-Everyone who takes part is expected to follow the [code of conduct](CODE_OF_CONDUCT.md).
+Everyone who takes part is expected to follow the [code of conduct](https://github.com/sigmastone-io/neurotrader-sdk-python/blob/dev/CODE_OF_CONDUCT.md).
 
 ## Licence
 
-[Mozilla Public License 2.0](LICENSE). It applies to the files of this package. An algorithm you write with it is your
+[Mozilla Public License 2.0](https://github.com/sigmastone-io/neurotrader-sdk-python/blob/dev/LICENSE). It applies to the files of this package. An algorithm you write with it is your
 own work, and you may license it as you like.
