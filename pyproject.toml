@@ -31,6 +31,8 @@ websocket = ["websockets>=15"]
 dev = ["mypy>=1.15", "pytest>=8", "ruff>=0.11", "websockets>=15"]
 
 [project.urls]
+Documentation = "https://docs.neurotrader.sigmastone.io/developer/python-algorithms/"
+Changelog = "https://github.com/sigmastone-io/neurotrader-sdk-python/blob/dev/CHANGELOG.md"
 Source = "https://github.com/sigmastone-io/neurotrader-sdk-python"
 
 [tool.hatch.version]

@@ -60,7 +60,7 @@ from .trading import (
 # The version of the release of Neurotrader that this package is made for (README, "Versions"). A plugin reports it, and
 # Neurotrader refuses one of another release. CHANGELOG.md has an entry for it, and the tag of a release is `v` and this
 # text. A file made by the packaging tools spells the same version 0.1.0b6.
-__version__ = "0.1.0-beta.6"
+__version__ = "0.1.0-beta.6.post1"
 
 __all__ = [
     "Account",
